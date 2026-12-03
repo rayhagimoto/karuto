@@ -21,6 +21,7 @@ final class ToolbarSizeMenuView: NSView {
         slider.numberOfTickMarks = ToolbarScale.tickCount
         slider.allowsTickMarkValuesOnly = true
         slider.isContinuous = true
+        slider.trackFillColor = .secondaryLabelColor
         slider.doubleValue = log2(scale)
         slider.target = self
         slider.action = #selector(slide)

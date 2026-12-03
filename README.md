@@ -4,7 +4,7 @@
 
 A lightweight, local-first capture utility for macOS. Capture screenshots, record your screen, and stitch scrolling content in browsers or Mac apps. Karuto uses a native Swift interface with AppKit and SwiftUI, ScreenCaptureKit, and a small Rust stitching core. No browser extension or cloud account is required.
 
-**Alpha:** Karuto is under active development.
+**Alpha.** Karuto is under active development. See the [changelog](CHANGELOG.md) for release notes.
 
 ## Features
 
@@ -16,7 +16,7 @@ Press **Control–Shift–2** to open the toolbar. Capture a window or display, 
 
 The translucent toolbar groups Snapshot and Screen Recording, capture regions, and tools. Choose Area, Fullscreen, Window, or Scrolling with the region icons. Press **Command–R** to select the last captured rectangle for adjustment. The clock opens the timer, the gear opens Capture options, and the × cancels capture. Hover over any icon to see its name.
 
-Use **Tab** and **Shift–Tab** to move between toolbar groups and available dimension fields. Use the **Left** and **Right** arrows to change a mode or region, or move between tools. Press **Space** to activate the focused control. The toolbar shows context and configured shortcut hints beneath the icons. Drag anywhere on the toolbar to reposition it.
+Press `` ` `` to switch between Snapshot and Screen Recording. Karuto keeps your selected area when you switch modes or choose Scrolling. Press **Tab** to hide or show the capture toolbar while keeping the selection visible and adjustable. Use **Up** and **Down** to move between toolbar groups and available dimension fields. Use **Left** and **Right** to move within a group and **Space** to activate the focused control. Drag anywhere on the toolbar to reposition it.
 
 Open the gear menu and drag **Toolbar size** to resize the capture toolbar. The slider snaps to nine logarithmic stops from ¼× to 4×, including one between each pair of labeled marks. The center mark restores 1×.
 
@@ -35,7 +35,7 @@ Copy and Save are available with Instant Capture off. Turn **Instant Capture** o
 
 ### Annotate before capture
 
-Draw with the pen, highlighter, arrow, rectangle, or ellipse. Use numbered circles to mark steps and Mosaic to pixelate detail. Drag a text box to move it, resize it by a handle, or double-click to edit its text, size, alignment, and styling. **Escape** finishes text editing and leaves the box selected. **Shift–Return** inserts a line break. Undo and redo with **Command–Z** and **Command–Shift–Z**.
+Draw with the pen, highlighter, arrow, rectangle, or ellipse. Use numbered circles to mark steps and Mosaic to pixelate detail. With the Text tool, click to place a text box or drag to size it before typing. Move a finished box by dragging it, resize it with a handle, or double-click to edit it. **Command–B**, **Command–I**, and **Command–U** toggle bold, italic, and underline. Use **⌘⇧L**, **⌘⇧E**, or **⌘⇧R** to align the box left, center, or right. Hover over a formatting control to see its current shortcut. Configure text shortcuts in **Settings → Keyboard Shortcuts → Annotation text editor**. **Escape** finishes text editing and leaves the box selected. **Shift–Return** inserts a line break. Undo and redo with **Command–Z** and **Command–Shift–Z**.
 
 ![Trail map with numbered callouts, a pixelated field, and the text formatting panel open](assets/screenshots/area-annotations.png)
 
@@ -51,7 +51,7 @@ Press **O** to highlight recognizable text in an area, window, or display. For a
 
 ### Capture a scrolling page
 
-Choose the **Scrolling** icon (a document with a down arrow), select a pane in a browser or Mac app, and let Karuto scroll downward. You can move the pointer outside the pane during automatic capture. Keep its window visible and frontmost. It checks which content moves, outlines the verified region, and stitches overlapping frames into one PNG. Choose **Scroll Manually** to use your trackpad, mouse wheel, or Up and Down arrow keys. Scroll down to add content, then choose **Finish**. If Karuto can’t verify a single moving pane, choose **Adjust Area**. With macOS Accessibility access, Karuto directs arrow keys to the selected pane and paces fast wheel or trackpad input as frames arrive. Automatic scrolling and pane suggestions also use this access.
+Choose the **Scrolling** icon (a document with a down arrow), select a pane in a browser or Mac app, and let Karuto scroll downward. You can move the pointer outside the pane during automatic capture. Keep its window visible and frontmost. It checks which content moves, outlines the verified region, and stitches overlapping frames into one PNG. Choose **Scroll Manually** to use your trackpad, mouse wheel, or scrolling shortcuts. Use **Up** and **Down** by default or change them in Keyboard Shortcuts. Scroll down to add content, then choose **Finish**. If Karuto can’t verify a single moving pane, choose **Adjust Area**. With macOS Accessibility access, Karuto directs scrolling shortcuts to the selected pane and paces fast wheel or trackpad input as frames arrive. Automatic scrolling and pane suggestions also use this access.
 
 ![Scrolling capture showing the verified portion of a trail guide, the stitched height, and the Finish and Scroll Manually controls](assets/screenshots/scrolling-capture.png)
 
@@ -60,6 +60,8 @@ Choose the **Scrolling** icon (a document with a down arrow), select a pane in a
 ### Record the screen
 
 Record an area, window, or display to H.264 MP4. Pick **30, 60, or 120 fps** in Recording settings or before you start. The default is 30 fps. Choose 1080p or native resolution, then select the pointer, system audio, and microphone independently. Completed recordings go to the Save folder.
+
+The red outline marks what Karuto is recording and follows the selected window when it moves or resizes. Click the microphone or speaker button in the recording overlay to mute or unmute that source. You can open the capture toolbar to take a screenshot during a recording.
 
 <img src="assets/screenshots/recording-setup.png" width="480" alt="Karuto’s recording setup with 1080p, 120 fps, system audio, and the pointer selected">
 
@@ -71,7 +73,7 @@ Copy, save, reveal, or trash a screenshot from its corner preview. Drag a captur
 
 ### Customize Karuto
 
-Choose an appearance and app icon, assign or clear shortcuts, and configure launch at login. **Settings → Setup** links directly to the macOS permissions Karuto uses. Capture, text recognition, and stitching run locally.
+Choose an appearance and app icon, and configure launch at login. Search by action name or key combination in **Settings → Keyboard Shortcuts**, then assign or clear a shortcut. **Settings → Setup** links directly to the macOS permissions Karuto uses. Capture, text recognition, and stitching run locally.
 
 | Appearance | Keyboard shortcuts |
 | --- | --- |
@@ -93,20 +95,18 @@ Karuto is provided as-is, without warranty to the extent permitted by law. Suppo
 
 ## Installation
 
-Build from source on **macOS 15 or later**. Install Xcode or the Xcode Command Line Tools, a Rust toolchain with Cargo, and `librsvg` (`rsvg-convert`), then run from the project directory:
+Build Karuto locally from source. The build requires Xcode or Command Line Tools with the **macOS 27 SDK**, a Rust toolchain with Cargo, and `librsvg` (`rsvg-convert`). The app targets **macOS 15 or later**. Clone the repository and run the build:
 
 ```sh
-bash scripts/build.sh
+git clone https://github.com/rayhagimoto/karuto.git
+cd karuto
+KARUTO_SIGN_IDENTITY=- bash scripts/build.sh
 open dist/Karuto.app
 ```
 
-The build script automatically selects an Apple Development signing certificate if exactly one is available. If you have multiple certificates, set `KARUTO_SIGN_IDENTITY` to the SHA-1 fingerprint of the one to use. For a disposable ad-hoc build, use:
+To build a specific release, use the clone command on its GitHub release page. The command above uses ad-hoc signing and works without an Apple Developer account. If you already have one Apple Development certificate, run `bash scripts/build.sh` to use it. If you have multiple certificates, set `KARUTO_SIGN_IDENTITY` to the SHA-1 fingerprint of the one you use for Karuto.
 
-```sh
-KARUTO_SIGN_IDENTITY=- bash scripts/build.sh
-```
-
-Use a consistent signing identity across builds: changed ad-hoc signatures can cause macOS to lose track of previously granted screen-recording permission.
+Use a consistent signing identity across builds to retain screen recording permissions. macOS may ask for permission again after an ad-hoc rebuild.
 
 Karuto has a new app identity, so settings and privacy grants from earlier builds do not carry over automatically.
 
@@ -143,4 +143,4 @@ bash scripts/test.sh
 
 See the [developer guide](docs/README.md) for the code organization and development workflow.
 
-When publishing a compiled app, offer the complete source used to build it, including the build scripts, alongside the download. For a release built from an unmodified Git tag, link to that tag’s source archive.
+[Karuto’s GitHub releases](https://github.com/rayhagimoto/karuto/releases) point to tagged source and include local build instructions.

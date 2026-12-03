@@ -143,6 +143,28 @@ struct AutomaticScrollTests {
         #expect(!keys.handle(type: .keyUp, code: kVK_DownArrow, flags: []) { _ in false })
     }
 
+    @MainActor @Test func manualScrollUsesRemappedChordsAndHonorsClearedBindings() {
+        let keys = ManualScrollInput()
+        let down = ShortcutBinding(keyCode: UInt16(kVK_ANSI_J), modifiers: [.control, .shift])
+        let up = ShortcutBinding(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command, .option])
+        keys.keymap = keys.keymap.setting(down, for: .scrollDown).setting(up, for: .scrollUp)
+        var steps: [Int32] = []
+        func press(_ code: Int, flags: CGEventFlags = []) -> Bool {
+            keys.handle(type: .keyDown, code: code, flags: flags) { steps.append($0); return true }
+        }
+        #expect(!press(kVK_DownArrow))
+        #expect(!press(kVK_ANSI_J, flags: .maskControl))
+        #expect(press(kVK_ANSI_J, flags: [.maskControl, .maskShift, .maskAlphaShift]))
+        #expect(press(kVK_ANSI_J, flags: [.maskControl, .maskShift]))
+        #expect(keys.handle(type: .keyUp, code: kVK_ANSI_J, flags: []) { _ in false })
+        #expect(press(kVK_ANSI_K, flags: [.maskCommand, .maskAlternate]))
+        keys.keymap = keys.keymap.setting(nil, for: .scrollUp)
+        #expect(keys.handle(type: .keyUp, code: kVK_ANSI_K, flags: []) { _ in false })
+        #expect(!press(kVK_ANSI_K, flags: [.maskCommand, .maskAlternate]))
+        #expect(!press(kVK_UpArrow))
+        #expect(steps == [-1, -1, 1])
+    }
+
     @Test func mouseWheelKeepsLineUnitsAndRecoversAfterAPause() throws {
         let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
                                          wheel1: -12, wheel2: 0, wheel3: 0))

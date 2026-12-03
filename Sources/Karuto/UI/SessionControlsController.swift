@@ -6,17 +6,21 @@ final class SessionControlsController {
     var onCancel: (() -> Void)?
     var onManual: (() -> Void)?
     var onReselect: (() -> Void)?
+    var onAudioToggle: ((RecordingAudioSource, Bool) -> Void)?
+    var topInset: CGFloat = 18
     private var panel: CapturePanel?
+    private var titleLabel: NSTextField?
     private var messageLabel: NSTextField?
+    private var audioButtons: [RecordingAudioSource: CaptureActionButton] = [:]
 
-    func show(title: String, message: String, stopTitle: String, allowsCancel: Bool = true, allowsManual: Bool = false, allowsReselect: Bool = false) {
+    func show(title: String, message: String, stopTitle: String, allowsCancel: Bool = true, allowsManual: Bool = false, allowsReselect: Bool = false, recordingAudio: RecordingOptions? = nil) {
         let expanded = allowsManual || allowsReselect
         dismiss()
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let bounds = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 720)
         let width: CGFloat = expanded ? 560 : 420
         let height: CGFloat = expanded ? 118 : 82
-        let panel = CapturePanel(contentRect: CGRect(x: bounds.midX - width / 2, y: bounds.maxY - height - 18, width: width, height: height), level: .statusBar)
+        let panel = CapturePanel(contentRect: CGRect(x: bounds.midX - width / 2, y: bounds.maxY - height - topInset, width: width, height: height), level: .statusBar)
         panel.isMovableByWindowBackground = true
         let surface = CaptureSurface(frame: NSRect(origin: .zero, size: panel.contentRect(forFrameRect: panel.frame).size))
         surface.autoresizingMask = [.width, .height]
@@ -32,6 +36,9 @@ final class SessionControlsController {
         column.spacing = 5
         let titleLabel = captureLabel(title, size: 13, color: .labelColor)
         titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.toolTip = title
+        self.titleLabel = titleLabel
         column.addArrangedSubview(titleLabel)
         let label = captureLabel(message, size: 11)
         label.lineBreakMode = .byTruncatingTail
@@ -60,6 +67,18 @@ final class SessionControlsController {
             manual.setAccessibilityLabel("Switch to manual scrolling")
             actions.addArrangedSubview(manual)
         }
+        if let recordingAudio {
+            for source in RecordingAudioSource.allCases {
+                let button = CaptureActionButton(title: "") { [weak self] in
+                    guard let self, let button = audioButtons[source] else { return }
+                    onAudioToggle?(source, !button.isToolActive)
+                }
+                button.setAccessibilityRole(.checkBox)
+                audioButtons[source] = button
+                setAudioEnabled(recordingAudio[keyPath: source.option], for: source)
+                actions.addArrangedSubview(button)
+            }
+        }
         if !stopTitle.isEmpty {
             let stop = CaptureActionButton(title: stopTitle, symbol: "stop.fill") { [weak self] in self?.onStop?() }
             stop.emphasized = true
@@ -76,5 +95,39 @@ final class SessionControlsController {
     }
 
     func update(message: String) { messageLabel?.stringValue = message }
-    func dismiss() { panel?.orderOut(nil); panel = nil; messageLabel = nil }
+    func update(title: String) {
+        titleLabel?.stringValue = title
+        titleLabel?.toolTip = title
+    }
+
+    func setAudioEnabled(_ enabled: Bool, for source: RecordingAudioSource) {
+        guard let button = audioButtons[source] else { return }
+        let name: String
+        let symbol: String
+        switch source {
+        case .microphone:
+            name = "microphone"
+            symbol = enabled ? "mic.fill" : "mic.slash.fill"
+        case .systemAudio:
+            name = "system audio"
+            symbol = enabled ? "speaker.wave.2.fill" : "speaker.slash.fill"
+        }
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        button.setAccessibilityLabel("Record \(name)")
+        button.toolTip = enabled ? "Mute \(name)" : "Unmute \(name)"
+        button.isToolActive = enabled
+        button.needsDisplay = true
+    }
+
+    func setAudioUpdating(_ updating: Bool) {
+        for button in audioButtons.values { button.isEnabled = !updating }
+    }
+
+    func dismiss() {
+        panel?.orderOut(nil)
+        panel = nil
+        titleLabel = nil
+        messageLabel = nil
+        audioButtons.removeAll()
+    }
 }

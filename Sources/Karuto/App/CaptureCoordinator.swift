@@ -3,10 +3,14 @@ import ImageIO
 
 @MainActor
 final class CaptureCoordinator {
-    enum Phase { case idle, selecting, preparing, recording, scrolling, finalizing }
+    enum Phase { case idle, selecting, preparing, scrolling, finalizing }
     private(set) var phase: Phase = .idle { didSet { onStateChange?() } }
     var onStateChange: (() -> Void)?
     private let engine = CaptureEngine()
+    private let selectionEngine = CaptureEngine()
+    private let recording: RecordingController
+    var isRecording: Bool { recording.isRecording }
+    var isRecordingBusy: Bool { recording.isBusy }
     private let captureUI: CaptureUIController
     private let previews = ResultPreviewController()
     private let clipboard: CaptureClipboard
@@ -16,6 +20,7 @@ final class CaptureCoordinator {
     let settingsUI: SettingsController
     private let store: CaptureStore
     private var task: Task<Void, Never>?
+    private var selectionTask: Task<Void, Never>?
     private var operationID: UUID?
     private var directory: URL?
     private var stitcher: StitchingSession?
@@ -38,10 +43,21 @@ final class CaptureCoordinator {
         self.settings = settings; self.store = store
         self.clipboard = clipboard
         captureUI = CaptureUIController(settings: settings)
-        settingsUI = SettingsController(settings: settings)
-        engine.capturableOwnWindowIDs = { [weak settingsUI = self.settingsUI] in
+        let settingsUI = SettingsController(settings: settings)
+        self.settingsUI = settingsUI
+        let capturableOwnWindowIDs: () -> Set<UInt32> = { [weak settingsUI] in
             settingsUI?.captureWindowIDs ?? []
         }
+        recording = RecordingController(store: store, capturableOwnWindowIDs: capturableOwnWindowIDs)
+        engine.capturableOwnWindowIDs = capturableOwnWindowIDs
+        selectionEngine.capturableOwnWindowIDs = capturableOwnWindowIDs
+        recording.onStateChange = { [weak self] in
+            guard let self else { return }
+            captureUI.allowsRecording = !recording.isBusy
+            onStateChange?()
+        }
+        recording.onFinish = { [weak self] artifact in await self?.publish(artifact) }
+        recording.onError = { [weak self] error in self?.showError(error) }
         captureUI.onScrollInputPoint = { [weak self] point in self?.scrollInputPoint = point }
         captureUI.previousArea = { [weak self] in
             guard let self, let previousArea, let previousDisplayFrame else { return nil }
@@ -59,23 +75,18 @@ final class CaptureCoordinator {
             return try await sampler.capture(target: target, options: ScreenshotOptions(includeShadow: false))
         }
         captureUI.onCancel = { [weak self] in self?.cancel() }
-        captureUI.onSelectionSourceChange = { [weak self] previousMode in
-            guard let self, phase == .selecting else { return }
-            // Acquire the new source with the selection windows out of the way.
-            let focus = captureUI.focusedToolbarLabel
-            cancel { [weak self] in self?.beginSelection(previousMode: previousMode, restoringFocus: focus) }
-        }
+        captureUI.onSelectionSourceChange = { [weak self] in self?.refreshSelectionSource() }
         captureUI.onOpenPreferences = { [weak self] in self?.showSettings() }
         captureUI.onOpenKeymap = { [weak self] in self?.showKeymap() }
         controls.onStop = { [weak self] in
             guard let self else { return }
-            stop(allowPartial: reviewingPartialScroll)
+            stopScrolling(allowPartial: reviewingPartialScroll)
         }
         controls.onCancel = { [weak self] in self?.cancel() }
         controls.onReselect = { [weak self] in
             self?.cancel { [weak self] in self?.openToolbar(initialRegion: .scrolling) }
         }
-        controls.onManual = { [weak self] in self?.useManualScrolling("Scroll down with the trackpad, mouse, or ↓ key.") }
+        controls.onManual = { [weak self] in self?.useManualScrolling("Scroll down with the trackpad or mouse.") }
         previews.onSave = { [weak self] in self?.saveAs($0) }
         previews.onCopy = { [weak self] in self?.copy($0) }
         previews.onReveal = { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) }
@@ -87,33 +98,61 @@ final class CaptureCoordinator {
     func openToolbar(initialMode: CaptureMode = .snapshot, initialRegion: CaptureRegion? = nil) {
         guard phase == .idle else { return }
         captureUI.ocrEnabled = false
-        captureUI.loadPreferences(mode: initialMode, region: initialRegion)
+        captureUI.loadPreferences(mode: recording.isBusy ? .snapshot : initialMode, region: initialRegion)
         beginSelection()
     }
 
-    private func beginSelection(previousMode: CaptureMode? = nil, restoringFocus: String? = nil) {
+    private func beginSelection() {
         guard phase == .idle else { return }
         let freeze = captureUI.usesFrozenSelection
         let id = UUID(); operationID = id; phase = .selecting
-        task = Task { [weak self] in
-            guard let self else { return }
+        let pending = selectionTask
+        selectionTask = Task { [weak self] in
+            await pending?.value
+            guard let self, operationID == id, !Task.isCancelled else { return }
             do {
                 let frozen: FrozenDesktop?
                 let catalog: CaptureCatalog
                 if freeze {
-                    let snapshot = try await engine.freezeDesktop()
+                    let snapshot = try await selectionEngine.freezeDesktop()
                     frozen = snapshot
                     catalog = snapshot.catalog
                 } else {
                     frozen = nil
-                    catalog = engine.selectionCatalog()
+                    catalog = selectionEngine.selectionCatalog()
                 }
                 guard operationID == id, !Task.isCancelled else { return }
                 guard !catalog.displays.isEmpty else { throw CaptureError.targetMissing }
                 frozenDesktop = frozen
-                self.catalog = catalog; phase = .selecting
-                captureUI.present(catalog: catalog, frozenFrames: frozen?.frames ?? [:], previousMode: previousMode, restoringFocus: restoringFocus)
+                self.catalog = catalog
+                captureUI.present(catalog: catalog, frozenFrames: frozen?.frames ?? [:])
             } catch { fail(error, id: id) }
+        }
+    }
+
+    private func refreshSelectionSource() {
+        guard phase == .selecting, let id = operationID else { return }
+        let pending = selectionTask
+        pending?.cancel()
+        frozenDesktop = nil
+        guard captureUI.usesFrozenSelection else {
+            let live = selectionEngine.selectionCatalog()
+            catalog = live
+            captureUI.updateSelectionSource(catalog: live)
+            return
+        }
+        selectionTask = Task { [weak self] in
+            await pending?.value
+            guard let self, operationID == id, !Task.isCancelled else { return }
+            do {
+                let frozen = try await selectionEngine.freezeDesktop()
+                guard operationID == id, !Task.isCancelled else { return }
+                frozenDesktop = frozen
+                catalog = frozen.catalog
+                captureUI.updateSelectionSource(catalog: frozen.catalog, frozenFrames: frozen.frames)
+            } catch {
+                if !Task.isCancelled { fail(error, id: id) }
+            }
         }
     }
 
@@ -138,12 +177,19 @@ final class CaptureCoordinator {
     func configureKeymap(_ keymap: KeymapController) {
         captureUI.keymap = keymap
         settingsUI.keymap = keymap
+        scrollDriver.manualKeymap = keymap.configuration
     }
 
     var isCaptureMenuTracking: Bool { captureUI.isMenuTracking }
+    func handleFocusedCaptureKeyEvent(_ event: NSEvent) -> Bool { captureUI.handleFocusedCaptureKeyEvent(event) }
     func refreshKeymap() {
         captureUI.refreshKeymap()
         settingsUI.refreshKeymap()
+        scrollDriver.manualKeymap = captureUI.keymap?.configuration ?? settings.keymap
+        if phase == .scrolling, !scrollingAutomatically, !scrollingNeedsAdjustment,
+           !reviewingPartialScroll, scrollInterruption == nil {
+            controls.update(title: manualScrollTitle)
+        }
     }
 
     func capturePrevious() {
@@ -178,16 +224,22 @@ final class CaptureCoordinator {
         // Keep the same immutable pixels that were shown during selection.
         // Recording, scrolling and delayed captures always use live content.
         let frozen = mode == .snapshot && region != .scrolling && delaySeconds == 0 ? frozenDesktop : nil
+        if phase == .selecting { selectionTask?.cancel() }
         frozenDesktop = nil
-        captureUI.dismiss()
         if mode == .snapshot, case let .area(displayID, _) = target {
             previousArea = target; previousDisplayFrame = catalog?.displays.first(where: { $0.id == displayID })?.frame
         }
-        let recordingOptions: RecordingOptions?
         if mode == .screenRecording {
-            recordingOptions = settingsUI.chooseRecordingOptions(delaySeconds: delaySeconds)
-            guard recordingOptions != nil else { reset(); return }
-        } else { recordingOptions = nil }
+            let id = operationID
+            let options = settingsUI.chooseRecordingOptions(delaySeconds: delaySeconds)
+            guard operationID == id else { return }
+            if let options {
+                recording.start(target: target, options: options, delaySeconds: delaySeconds)
+            }
+            reset()
+            return
+        }
+        controls.topInset = recording.isBusy ? 110 : 18
         let id = UUID(); operationID = id; phase = .preparing
         task = Task { [weak self] in
             guard let self else { return }
@@ -195,23 +247,14 @@ final class CaptureCoordinator {
                 if delaySeconds > 0 {
                     for remaining in (1...delaySeconds).reversed() {
                         guard operationID == id else { return }
-                        controls.show(title: mode == .screenRecording ? "Recording starts soon" : "Snapshot starts soon",
-                                      message: "\(remaining)", stopTitle: "")
+                        controls.show(title: "Snapshot starts soon", message: "\(remaining)", stopTitle: "")
                         try await Task.sleep(for: .seconds(1))
                     }
                     controls.dismiss()
                 }
                 try Task.checkCancellation()
                 guard operationID == id else { return }
-                if let options = recordingOptions {
-                    let session = try startFileSession()
-                    controls.show(title: "Preparing recording", message: "Starting local capture…", stopTitle: "Cancel")
-                    try await engine.startRecording(target: target, options: options, to: session.appendingPathComponent("Recording.mp4"))
-                    guard operationID == id else { _ = try? await engine.stopRecording(); return }
-                    phase = .recording
-                    controls.show(title: "Recording", message: "00:00", stopTitle: "Stop", allowsCancel: false)
-                    startClock(id: id)
-                } else if region == .scrolling {
+                if region == .scrolling {
                     let session = try startFileSession()
                     scrollDriver.prepare(target: target, catalog: catalog, inputPoint: scrollInputPoint)
                     let contentHint = await scrollDriver.contentHint()
@@ -246,14 +289,16 @@ final class CaptureCoordinator {
                     guard operationID == id else { await engine.stopFrames(); return }
                     phase = .scrolling
                     guard !scrollingNeedsAdjustment else { await engine.stopFrames(); return }
-                    controls.show(title: scrollingAutomatically ? "Automatic scrolling" : "Manual scrolling · ↑ ↓", message: scrollingAutomatically ? "Keep the target visible. Capturing downward…" : "Scroll down with the trackpad, mouse, or ↓ key.", stopTitle: "Finish", allowsManual: scrollingAutomatically)
                     if scrollingAutomatically {
+                        controls.show(title: "Automatic scrolling", message: "Keep the target visible. Capturing downward…",
+                                      stopTitle: "Finish", allowsManual: true)
                         scrollDriver.startAutomatic(drainFrames: engine.waitForPendingFrames,
                                                     beginMotion: { try sessionStitcher.beginMotion(force: $0) },
-                                                    onFinish: { [weak self] in self?.stop() },
+                                                    onFinish: { [weak self] in self?.stopScrolling() },
                                                     onManualFallback: { [weak self] reason in self?.useManualScrolling(reason) })
                     } else {
                         scrollDriver.startManual()
+                        controls.show(title: manualScrollTitle, message: "Scroll down with the trackpad or mouse.", stopTitle: "Finish")
                     }
                     startClock(id: id)
                 } else {
@@ -301,7 +346,16 @@ final class CaptureCoordinator {
             return
         }
         scrollingAutomatically = false
-        controls.show(title: "Manual scrolling · ↑ ↓", message: message, stopTitle: "Finish")
+        controls.show(title: manualScrollTitle, message: message, stopTitle: "Finish")
+    }
+
+    private var manualScrollTitle: String {
+        guard scrollDriver.handlesManualShortcuts else { return "Manual scrolling" }
+        let labels = [(ShortcutAction.scrollUp, "Up"), (.scrollDown, "Down")]
+        let hints = labels.compactMap { action, label in
+            scrollDriver.manualKeymap.binding(for: action).map { "\(label) \($0.displayString)" }
+        }
+        return (["Manual scrolling"] + hints).joined(separator: " · ")
     }
 
     private func startClock(id: UUID) {
@@ -312,24 +366,40 @@ final class CaptureCoordinator {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, self.operationID == id else { return }
                 let seconds = Int(Date().timeIntervalSince(began))
-                if self.phase == .recording { self.controls.update(message: String(format: "%02d:%02d", seconds / 60, seconds % 60)) }
                 if self.phase == .scrolling, seconds >= 120 {
                     self.scrollInterruption = "The capture reached its time limit."
-                    self.stop()
+                    self.stopScrolling()
                     return
                 }
             }
         }
     }
 
-    func stop(allowPartial: Bool = false, after completion: (() -> Void)? = nil) {
-        guard phase == .recording || phase == .scrolling else {
-            if phase == .preparing || phase == .selecting { cancel(after: completion); return }
-            completion?(); return
+    func stop() {
+        if phase == .scrolling { stopScrolling() }
+        else if recording.isBusy { recording.stop() }
+        else if phase == .preparing || phase == .selecting { cancel() }
+    }
+
+    func finishForTermination(_ completion: @escaping (Bool) -> Void) {
+        let finishRecording = { [weak self] in
+            guard let self else { completion(true); return }
+            recording.stop { completion(true) }
         }
+        if phase == .scrolling {
+            stopScrolling { [weak self] in
+                if self?.phase == .scrolling { completion(false) }
+                else { finishRecording() }
+            }
+        } else {
+            cancel(after: finishRecording)
+        }
+    }
+
+    private func stopScrolling(allowPartial: Bool = false, after completion: (() -> Void)? = nil) {
+        guard phase == .scrolling else { completion?(); return }
         scrollDriver.stop()
         scrollContentGuide.dismiss()
-        let wasRecording = phase == .recording
         let id = operationID
         elapsedTask?.cancel(); phase = .finalizing
         controls.show(title: "Finishing capture", message: "Saving your local file…", stopTitle: "", allowsCancel: false)
@@ -337,50 +407,43 @@ final class CaptureCoordinator {
             guard let self else { return }
             defer { completion?() }
             do {
-                if wasRecording {
-                    let result = try await engine.stopRecording()
-                    guard operationID == id else { return }
-                    await complete(CaptureArtifact(id: UUID(), url: result.url, kind: .video, width: result.width, height: result.height, duration: result.duration))
-                } else {
-                    await engine.stopFrames()
-                    guard let stitcher, let directory else { discardAndReset(); return }
-                    let reason = scrollInterruption ?? stitcher.partialReason
-                    if let reason, !allowPartial {
-                        reviewingPartialScroll = true
-                        phase = .scrolling
-                        controls.show(title: "Partial scrolling capture", message: reason,
-                                      stopTitle: "Save Partial", allowsReselect: true)
-                        return
-                    }
-                    let partial = directory.appendingPathComponent("Scrolling.partial.png")
-                    let output = try await Task.detached(priority: .userInitiated) {
-                        try stitcher.finish(to: partial, allowPartial: allowPartial)
-                    }.value
-                    guard operationID == id else { return }
-                    let url = directory.appendingPathComponent(reason == nil ? "Scrolling.png" : "Scrolling-Partial.png")
-                    try FileManager.default.moveItem(at: partial, to: url)
-                    await complete(CaptureArtifact(id: UUID(), url: url, kind: .image,
-                                                   width: output.width, height: output.height, isPartial: reason != nil),
-                                   autoSave: settings.autoSaveScrollingScreenshots)
+                await engine.stopFrames()
+                guard let stitcher, let directory else { discardAndReset(); return }
+                let reason = scrollInterruption ?? stitcher.partialReason
+                if let reason, !allowPartial {
+                    reviewingPartialScroll = true
+                    phase = .scrolling
+                    controls.show(title: "Partial scrolling capture", message: reason,
+                                  stopTitle: "Save Partial", allowsReselect: true)
+                    return
                 }
+                let partial = directory.appendingPathComponent("Scrolling.partial.png")
+                let output = try await Task.detached(priority: .userInitiated) {
+                    try stitcher.finish(to: partial, allowPartial: allowPartial)
+                }.value
+                guard operationID == id else { return }
+                let url = directory.appendingPathComponent(reason == nil ? "Scrolling.png" : "Scrolling-Partial.png")
+                try FileManager.default.moveItem(at: partial, to: url)
+                await complete(CaptureArtifact(id: UUID(), url: url, kind: .image,
+                                               width: output.width, height: output.height, isPartial: reason != nil),
+                               autoSave: settings.autoSaveScrollingScreenshots)
             } catch { if let id { fail(error, id: id) } }
         }
     }
 
     func cancel(after completion: (() -> Void)? = nil) {
-        if phase == .recording { stop(after: completion); return }
         if phase == .idle { completion?(); return }
         guard phase != .finalizing else { return }
         scrollDriver.stop()
         scrollContentGuide.dismiss()
         let pending = task
-        pending?.cancel(); elapsedTask?.cancel()
+        pending?.cancel(); selectionTask?.cancel(); elapsedTask?.cancel()
         operationID = nil; frozenDesktop = nil; captureUI.dismiss(); controls.dismiss()
         phase = .finalizing
         Task { [weak self] in
             await pending?.value
             guard let self else { completion?(); return }
-            await engine.stopFrames(); _ = try? await engine.stopRecording()
+            await engine.stopFrames()
             stitcher?.cancel(); discardAndReset(); completion?()
         }
     }
@@ -411,12 +474,12 @@ final class CaptureCoordinator {
         guard operationID == id else { return }
         scrollDriver.stop()
         scrollContentGuide.dismiss()
-        task?.cancel(); elapsedTask?.cancel()
+        task?.cancel(); selectionTask?.cancel(); elapsedTask?.cancel()
         let oldDirectory = directory; let oldStitcher = stitcher
         phase = .finalizing; frozenDesktop = nil; controls.dismiss(); captureUI.dismiss(); operationID = nil
         Task { [weak self] in
             guard let self else { return }
-            await engine.stopFrames(); _ = try? await engine.stopRecording()
+            await engine.stopFrames()
             oldStitcher?.cancel()
             if let oldDirectory { store.removeSession(oldDirectory) }
             reset(); showError(error)
@@ -442,6 +505,11 @@ final class CaptureCoordinator {
 
     private func complete(_ artifact: CaptureArtifact, saveOnly: Bool = false, autoSave: Bool? = nil) async {
         phase = .finalizing
+        await publish(artifact, saveOnly: saveOnly, autoSave: autoSave, onPublished: reset)
+    }
+
+    private func publish(_ artifact: CaptureArtifact, saveOnly: Bool = false, autoSave: Bool? = nil,
+                         onPublished: () -> Void = {}) async {
         var result = artifact
         var saveError: Error?
         var clipboardError: Error?
@@ -458,7 +526,7 @@ final class CaptureCoordinator {
         }
         recentArtifact = result
         previews.show(result, autoDismissAfter: settings.previewDismissInterval)
-        reset()
+        onPublished()
         if let saveError { showError(saveError, title: "Couldn’t save to the selected folder. A temporary copy is available.") }
         if let clipboardError { showError(clipboardError, title: "Capture saved; clipboard copy failed") }
     }
@@ -468,7 +536,7 @@ final class CaptureCoordinator {
         reviewingPartialScroll = false; scrollInterruption = nil
         scrollContentGuide.dismiss(); scrollInputPoint = nil
         controls.dismiss(); elapsedTask?.cancel(); elapsedTask = nil
-        stitcher = nil; directory = nil; operationID = nil; scrollingStarted = nil; frozenDesktop = nil; phase = .idle
+        stitcher = nil; directory = nil; operationID = nil; scrollingStarted = nil; frozenDesktop = nil; task = nil; phase = .idle
     }
     private func discardAndReset() {
         if let directory { store.removeSession(directory) }

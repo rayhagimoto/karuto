@@ -1,9 +1,11 @@
+import AppKit
 import ApplicationServices
-import Carbon.HIToolbox
 
 /// Filter input routed to the selected app for the lifetime of manual capture.
 @MainActor
 final class ManualScrollInput {
+    var keymap = KeymapConfiguration()
+    var isActive: Bool { tap != nil }
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var held: Set<Int> = []
@@ -42,9 +44,16 @@ final class ManualScrollInput {
 
     func handle(type: CGEventType, code: Int, flags: CGEventFlags, scroll: (Int32) -> Bool) -> Bool {
         if type == .keyUp { return held.remove(code) != nil }
-        guard type == .keyDown, code == kVK_DownArrow || code == kVK_UpArrow,
-              flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty,
-              scroll(code == kVK_DownArrow ? -1 : 1) else {
+        guard type == .keyDown, let keyCode = UInt16(exactly: code) else { return false }
+        // Match the physical key and standard modifier bits without dropping key repeats.
+        let modifiers = NSEvent.ModifierFlags(rawValue: UInt(truncatingIfNeeded: flags.rawValue))
+        let binding = ShortcutBinding(keyCode: keyCode, modifiers: modifiers)
+        let direction: Int32? = switch keymap.action(for: binding, in: .manualScroll) {
+        case .scrollUp: 1
+        case .scrollDown: -1
+        default: nil
+        }
+        guard let direction, scroll(direction) else {
             held.remove(code)
             return false
         }

@@ -93,6 +93,20 @@ struct KeymapTests {
         #expect(fixture.settings.keymap.binding(for: .toggleOCR) == nil)
     }
 
+    @Test(arguments: [(ShortcutAction.toggleCaptureMode, UInt16(50)), (.toggleToolbarVisibility, UInt16(48))])
+    func overlayToggleDefaultsRespectExistingBindingsAndExplicitClears(action: ShortcutAction, keyCode: UInt16) throws {
+        let fixture = Fixture()
+        let binding = ShortcutBinding(keyCode: keyCode, modifiers: [])
+        #expect(action.scope == .overlay)
+        #expect(fixture.settings.keymap.binding(for: action) == binding)
+        let existing = KeymapConfiguration().setting(binding, for: .windowMode)
+        fixture.defaults.set(try JSONEncoder().encode(existing), forKey: "keymap.v1")
+        #expect(fixture.settings.keymap.binding(for: .windowMode) == binding)
+        #expect(fixture.settings.keymap.binding(for: action) == nil)
+        fixture.settings.keymap = KeymapConfiguration().setting(nil, for: action)
+        #expect(fixture.settings.keymap.binding(for: action) == nil)
+    }
+
     @Test func duplicateAcrossScopesAndUnsafeGlobalBindingAreRejected() throws {
         let defaults = KeymapConfiguration()
         let appChord = try #require(defaults.binding(for: .preferences))
@@ -101,6 +115,88 @@ struct KeymapTests {
         #expect(throws: KeymapError.self) { try defaults.setting(ShortcutBinding(keyCode: 55, modifiers: .command), for: .areaMode).validated() }
         var future = defaults; future.version = 99
         #expect(throws: KeymapError.self) { try future.validated() }
+    }
+
+    @Test func textShortcutsCanOverrideApplicationChordsButNotGlobalChords() throws {
+        let fixture = Fixture()
+        let close = ShortcutBinding(keyCode: 13, modifiers: .command)
+        let keymap = KeymapController(settings: fixture.settings, global: GlobalShortcut(backend: fixture.backend))
+        try keymap.update(action: .alignTextLeft, binding: close)
+        let reopened = AppSettings(defaults: fixture.defaults).keymap
+        #expect(reopened.action(for: close, in: .textEditing) == .alignTextLeft)
+        #expect(reopened.action(for: close, in: .application) == .closePreferences)
+        #expect(throws: KeymapError.self) { try keymap.update(action: .alignTextCenter, binding: close) }
+        #expect(throws: KeymapError.self) { try keymap.update(action: .previousArea, binding: close) }
+        let alignRight = try #require(ShortcutAction.alignTextRight.defaultBinding)
+        let old = KeymapConfiguration().setting(alignRight, for: .previousArea)
+        fixture.defaults.set(try JSONEncoder().encode(old), forKey: "keymap.v1")
+        #expect(fixture.settings.keymap.binding(for: .alignTextRight) == nil)
+        #expect(fixture.settings.keymap.binding(for: .previousArea) == alignRight)
+    }
+
+    @Test func auditedShortcutsHaveTheirOwnConfigurableContexts() throws {
+        let fixture = Fixture()
+        let down = ShortcutBinding(keyCode: 125, modifiers: [])
+        let tab = ShortcutBinding(keyCode: 48, modifiers: [])
+        let commandC = ShortcutBinding(keyCode: 8, modifiers: .command)
+        let defaults = try fixture.settings.keymap.validated()
+        #expect(defaults.action(for: down, in: .manualScroll) == .scrollDown)
+        #expect(defaults.action(for: down, in: .overlay) == .nextToolbarGroup)
+        #expect(defaults.action(for: tab, in: .selectionDimensions) == .nextDimensionField)
+        #expect(defaults.action(for: tab, in: .overlay) == .toggleToolbarVisibility)
+        #expect(defaults.action(for: commandC, in: .recognizedText) == .copyRecognizedTextSelection)
+        #expect(defaults.action(for: commandC, in: .textEditing) == .copyText)
+        let old = defaults.setting(down, for: .areaMode)
+        fixture.defaults.set(try JSONEncoder().encode(old), forKey: "keymap.v1")
+        #expect(fixture.settings.keymap.binding(for: .nextToolbarGroup) == nil)
+        #expect(fixture.settings.keymap.binding(for: .areaMode) == down)
+        #expect(fixture.settings.keymap.binding(for: .scrollDown) == down)
+    }
+
+    @Test func shortcutSearchFiltersRowsByFuzzyNameGroupAndBinding() throws {
+        _ = NSApplication.shared
+        let fixture = Fixture()
+        let keymap = KeymapController(settings: fixture.settings, global: GlobalShortcut(backend: fixture.backend))
+        let view = KeymapSettingsView(keymap: keymap)
+        view.frame = CGRect(x: 0, y: 0, width: 620, height: 500)
+        let search = try #require(view.subviews.compactMap { $0 as? NSSearchField }.first)
+        let scroll = try #require(view.subviews.compactMap { $0 as? NSScrollView }.first)
+        let document = try #require(scroll.documentView)
+        func visible(_ view: NSView) -> [NSView] {
+            guard !view.isHidden else { return [] }
+            return [view] + view.subviews.flatMap(visible)
+        }
+        func records() -> [String] {
+            visible(document).compactMap { ($0 as? NSButton)?.accessibilityLabel() }.filter { $0.hasPrefix("Record shortcut for ") }
+        }
+        func filter(_ query: String) throws {
+            search.stringValue = query
+            let action = try #require(search.action)
+            #expect(NSApp.sendAction(action, to: search.target, from: search))
+            view.layoutSubtreeIfNeeded()
+        }
+        view.layoutSubtreeIfNeeded()
+        let fullHeight = document.frame.height
+        #expect(records().count == ShortcutAction.allCases.count)
+        try filter("algn lft")
+        #expect(records() == ["Record shortcut for Align text left"])
+        #expect(document.frame.height < fullHeight)
+        try filter("next control")
+        #expect(records().contains("Record shortcut for Next control in toolbar group"))
+        try filter("manual scrolling capture")
+        #expect(records() == ["Record shortcut for Scroll up during manual capture", "Record shortcut for Scroll down during manual capture"])
+        try keymap.update(action: .alignTextLeft, binding: ShortcutBinding(keyCode: 13, modifiers: .command))
+        try filter("cmd+w")
+        #expect(records() == ["Record shortcut for Close Preferences", "Record shortcut for Align text left"])
+        try keymap.update(action: .alignTextLeft, binding: nil)
+        view.refresh()
+        #expect(records() == ["Record shortcut for Close Preferences"])
+        try filter("zzzzqqqq")
+        #expect(records().isEmpty)
+        #expect(visible(document).contains { ($0 as? NSTextField)?.stringValue == "No matching shortcuts" })
+        try filter("")
+        #expect(records().count == ShortcutAction.allCases.count)
+        #expect(document.frame.height == fullHeight)
     }
 
     @Test func legacyMigrationAndCorruptStorageNeverTrapOrLoseExplicitClear() throws {

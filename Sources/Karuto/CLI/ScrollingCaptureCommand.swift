@@ -55,6 +55,7 @@ enum ScrollingCaptureCommand {
             } catch { Task { @MainActor in completion.resolve(.failure(error)) } }
         }
         if manual {
+            driver.manualKeymap = AppSettings().keymap
             driver.startManual()
             timer.cancel()
             Task { @MainActor in

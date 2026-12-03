@@ -178,7 +178,7 @@ struct UICursorTests {
             #expect(controller.handleKeyEvent(event))
         }
         func focused() -> String? { (panel.firstResponder as? NSButton)?.accessibilityLabel() }
-        try key(48)
+        try key(125)
         #expect(focused() == "Snapshot")
         let selector = try #require(descendants(panel.contentView).compactMap { $0 as? CaptureModeSelector }
             .first { $0.accessibilityLabel() == "Capture mode" })
@@ -190,20 +190,22 @@ struct UICursorTests {
         try key(123)
         #expect(controller.mode == .snapshot)
         #expect(focused() == "Snapshot")
-        try key(48)
+        try key(125)
         #expect(focused() == "Area")
         #expect(indicator.borderWidth == 0)
         try key(124)
         #expect(focused() == "Fullscreen")
         #expect(controller.selectedRegion == .fullscreen)
-        try key(48)
+        try key(125)
         #expect(focused() == "Capture timer")
         try key(31)
         #expect(controller.capturesText)
         try key(31)
         #expect(!controller.capturesText)
-        try key(48, shift: true)
+        try key(126)
         #expect(focused() == "Fullscreen")
+        try key(48, shift: true)
+        #expect(focused() == "Snapshot")
     }
 
     @Test func arrowKeysSelectAreaModesWhenToolbarOpens() throws {
@@ -292,10 +294,10 @@ struct UICursorTests {
         #expect(overlay !== toolbar)
         #expect(field.integerValue == 240)
         toolbar.makeFirstResponder(toolbar.contentView)
-        let tab = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: toolbar.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
-            isARepeat: false, keyCode: 48))
-        #expect(controller.handleKeyEvent(tab))
+        let down = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: toolbar.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+            isARepeat: false, keyCode: 125))
+        #expect(controller.handleKeyEvent(down))
         #expect(field.currentEditor() != nil)
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
         controller.keymap = KeymapController(settings: AppSettings(defaults: defaults))
@@ -361,19 +363,22 @@ struct UICursorTests {
         try mouse(.leftMouseUp, 470, 490)
         #expect(width.integerValue == 270 && height.integerValue == 190)
         overlay.makeKey()
-        func edit(_ field: NSTextField, value: String, command: Selector) throws {
+        func edit(_ field: NSTextField, value: String, keyCode: UInt16) throws {
             field.selectText(nil)
             let editor = try #require(field.currentEditor() as? NSTextView)
             editor.string = value
-            editor.doCommand(by: command)
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: overlay.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                isARepeat: false, keyCode: keyCode))
+            #expect(controller.handleKeyEvent(event))
         }
-        try edit(width, value: "315", command: #selector(NSResponder.insertTab(_:)))
+        try edit(width, value: "315", keyCode: 48)
         #expect(width.integerValue == 315 && height.currentEditor() != nil)
-        try edit(height, value: "888", command: #selector(NSResponder.cancelOperation(_:)))
+        try edit(height, value: "888", keyCode: 53)
         #expect(height.integerValue == 190)
-        try edit(width, value: "oops", command: #selector(NSResponder.insertNewline(_:)))
+        try edit(width, value: "oops", keyCode: 36)
         #expect(width.integerValue == 315)
-        try edit(height, value: "9999", command: #selector(NSResponder.insertNewline(_:)))
+        try edit(height, value: "9999", keyCode: 36)
         #expect(height.integerValue == 700)
         #expect(captured == nil)
         #expect(controller.handleShortcut(.confirmCapture))

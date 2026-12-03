@@ -7,7 +7,7 @@ struct AnnotationTextStyle: Equatable, Sendable {
     static let inset: CGFloat = 4
     var size: Double = 20
     var alignment = Alignment.left
-    var bold = true
+    var bold = false
     var italic = false
     var underline = false
 

@@ -4,6 +4,51 @@ import Testing
 
 @MainActor
 struct SessionControlsTests {
+    @Test func recordingAudioButtonsToggleIndependentlyWithoutReplacingThePanel() throws {
+        _ = NSApplication.shared
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let controller = SessionControlsController()
+        var options = RecordingOptions(systemAudio: true)
+        controller.onAudioToggle = { source, enabled in
+            options[keyPath: source.option] = enabled
+            controller.setAudioEnabled(enabled, for: source)
+        }
+        controller.show(title: "Recording", message: "00:00", stopTitle: "Stop",
+                        allowsCancel: false, recordingAudio: options)
+        defer {
+            controller.onAudioToggle = nil
+            controller.dismiss()
+        }
+        let window = try #require(NSApp.windows.first { !existing.contains(ObjectIdentifier($0)) })
+        window.orderOut(nil)
+        let content = try #require(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let buttons = descendants(of: content).compactMap { $0 as? NSButton }
+        let mic = try #require(buttons.first { $0.accessibilityLabel() == "Record microphone" })
+        let system = try #require(buttons.first { $0.accessibilityLabel() == "Record system audio" })
+        let stop = try #require(buttons.first { $0.title == "Stop" })
+        for button in [mic, system, stop] {
+            #expect(content.bounds.contains(button.convert(button.bounds, to: content)))
+        }
+        #expect(mic.toolTip == "Unmute microphone")
+        #expect(system.toolTip == "Mute system audio")
+
+        mic.performClick(nil)
+        #expect(options.microphone && options.systemAudio)
+        #expect(mic.toolTip == "Mute microphone")
+        #expect(mic.accessibilityValue() as? Int == 1)
+        system.performClick(nil)
+        #expect(options.microphone && !options.systemAudio)
+        #expect(system.toolTip == "Unmute system audio")
+        #expect(system.accessibilityValue() as? Int == 0)
+        #expect(window.contentView === content)
+
+        controller.setAudioUpdating(true)
+        #expect(!mic.isEnabled && !system.isEnabled && stop.isEnabled)
+        controller.setAudioUpdating(false)
+        #expect(mic.isEnabled && system.isEnabled)
+    }
+
     @Test func automaticCaptureOffersManualFallbackAlongsideFinishAndCancel() throws {
         _ = NSApplication.shared
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
@@ -20,7 +65,14 @@ struct SessionControlsTests {
         window.orderOut(nil)
         let content = try #require(window.contentView)
         content.layoutSubtreeIfNeeded()
-        let buttons = descendants(of: content).compactMap { $0 as? NSButton }
+        let views = descendants(of: content)
+        let labels = views.compactMap { $0 as? NSTextField }
+        let title = try #require(labels.first { $0.stringValue == "Scrolling capture" })
+        controller.update(title: "Scrolling capture · Down ⌃J")
+        #expect(title.stringValue == "Scrolling capture · Down ⌃J")
+        #expect(title.toolTip == title.stringValue)
+        #expect(labels.contains { $0.stringValue == "Capturing automatically. Keep the content visible." })
+        let buttons = views.compactMap { $0 as? NSButton }
         let manual = try #require(buttons.first { $0.title == "Scroll Manually" })
         let finish = try #require(buttons.first { $0.title == "Finish" })
         let cancel = try #require(buttons.first { $0.title == "Cancel" })

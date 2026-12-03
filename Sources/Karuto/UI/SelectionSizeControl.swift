@@ -73,18 +73,24 @@ final class SelectionSizeControl: NSStackView, NSTextFieldDelegate {
         field.stringValue = String(Int((isWidth ? selectionSize.width : selectionSize.height).rounded()))
     }
 
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
-        switch command {
-        case #selector(NSResponder.cancelOperation(_:)):
-            let value = control === widthField ? selectionSize.width : selectionSize.height
+    func handleShortcut(_ action: ShortcutAction) -> Bool {
+        let field = widthField.currentEditor() != nil ? widthField : heightField
+        guard let textView = field.currentEditor() as? NSTextView, !textView.hasMarkedText() else { return false }
+        switch action {
+        case .cancelDimensionEdit:
+            let value = field === widthField ? selectionSize.width : selectionSize.height
             textView.string = String(Int(value.rounded()))
-        case #selector(NSResponder.insertTab(_:)) where control === heightField,
-             #selector(NSResponder.insertBacktab(_:)) where control === widthField:
-            let backwards = control === widthField
-            endEditing()
-            onLeaveFields?(backwards)
+        case .nextDimensionField, .previousDimensionField:
+            let backwards = action == .previousDimensionField
+            let next = backwards ? widthField : heightField
+            if field === next {
+                endEditing()
+                onLeaveFields?(backwards)
+            } else {
+                next.selectText(nil)
+            }
             return true
-        case #selector(NSResponder.insertNewline(_:)): break
+        case .applyDimensions: break
         default: return false
         }
         endEditing()

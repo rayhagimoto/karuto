@@ -24,6 +24,20 @@ final class CaptureEngine {
         CaptureCatalog(displays: localDisplayCatalog(), windows: metadataWindows())
     }
 
+    func visibleFrame(for target: CaptureTarget) -> CGRect? {
+        switch target {
+        case .area(_, let rect): return rect
+        case .display(let id): return NSScreen.screens.first { screenID($0) == id }?.frame
+        case .window(let id):
+            let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
+            guard let window = windows?.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }),
+                  (window[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), !rect.isEmpty else { return nil }
+            return CaptureGeometry.appKitRect(fromQuartz: rect, primaryHeight: primaryScreenHeight)
+        }
+    }
+
     func catalog() async throws -> CaptureCatalog {
         // Choosing a mode should not trigger a privacy prompt. Public window metadata
         // supplies IDs/bounds before consent; titles may be withheld by macOS.
@@ -139,24 +153,41 @@ final class CaptureEngine {
             config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             config.showsCursor = options.showsCursor
             config.ignoreShadowsSingleWindow = true
+            if case .window = target {
+                // Keep the whole resized window in the MP4's fixed output size.
+                config.scalesToFit = true
+                config.preservesAspectRatio = true
+            }
             config.capturesAudio = options.systemAudio
             config.excludesCurrentProcessAudio = true
             config.captureMicrophone = options.microphone
             config.microphoneCaptureDeviceID = options.microphoneID
             config.captureDynamicRange = .SDR
-            let outputConfig = SCRecordingOutputConfiguration()
-            outputConfig.outputURL = url
-            outputConfig.videoCodecType = .h264
-            outputConfig.outputFileType = .mp4
-            if #available(macOS 27.0, *) { outputConfig.mixesAudioWithMicrophone = true }
             let delegate = makeDelegate(for: active)
-            let output = SCRecordingOutput(configuration: outputConfig, delegate: delegate)
             let stream = SCStream(filter: resolved.filter, configuration: config, delegate: delegate)
             active.stream = stream
             active.delegate = delegate
-            active.output = output
             active.result = RecordingResult(url: url, duration: 0, width: size.width, height: size.height)
-            try stream.addRecordingOutput(output)
+            if headless {
+                let outputConfig = SCRecordingOutputConfiguration()
+                outputConfig.outputURL = url
+                outputConfig.videoCodecType = .h264
+                outputConfig.outputFileType = .mp4
+                if #available(macOS 27.0, *) { outputConfig.mixesAudioWithMicrophone = true }
+                let output = SCRecordingOutput(configuration: outputConfig, delegate: delegate)
+                active.output = output
+                try stream.addRecordingOutput(output)
+            } else {
+                let writer = try RecordingWriter(url: url, width: size.width, height: size.height,
+                                                 frameRate: options.frameRate.rawValue,
+                                                 onStart: { delegate.event(.started) },
+                                                 onError: { delegate.event(.failed($0)) })
+                active.writer = writer
+                active.recordingConfiguration = config
+                try stream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writer.queue)
+                try stream.addStreamOutput(writer, type: .audio, sampleHandlerQueue: writer.queue)
+                try stream.addStreamOutput(writer, type: .microphone, sampleHandlerQueue: writer.queue)
+            }
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     active.startContinuation = continuation
@@ -175,8 +206,29 @@ final class CaptureEngine {
                 Task { @MainActor in self?.fail(active.id, error: CancellationError()) }
             }
             try Task.checkCancellation()
+            guard session?.id == active.id else { throw CaptureError.stoppedUnexpectedly }
         } catch {
             if session?.id == active.id { fail(active.id, error: error, notify: false) }
+            throw error
+        }
+    }
+
+    func setRecordingAudio(_ source: RecordingAudioSource, enabled: Bool) async throws {
+        guard let active = session, let stream = active.stream, let config = active.recordingConfiguration,
+              active.started, !active.stopping, active.audioUpdate == nil else { throw CaptureError.notRecording }
+        try Task.checkCancellation()
+        if source == .microphone && enabled { try await requestMicrophone() }
+        try Task.checkCancellation()
+        guard session === active, !active.stopping, active.audioUpdate == nil else { throw CancellationError() }
+        let keyPath = source == .microphone ? \SCStreamConfiguration.captureMicrophone : \SCStreamConfiguration.capturesAudio
+        let previous = config[keyPath: keyPath]
+        config[keyPath: keyPath] = enabled
+        let update = Task { @MainActor in try await stream.updateConfiguration(config) }
+        active.audioUpdate = update
+        defer { active.audioUpdate = nil }
+        do { try await update.value }
+        catch {
+            config[keyPath: keyPath] = previous
             throw error
         }
     }
@@ -185,6 +237,21 @@ final class CaptureEngine {
         guard let active = session, active.kind == .recording, let stream = active.stream,
               active.started, !active.stopping else { throw CaptureError.notRecording }
         active.stopping = true
+        if let writer = active.writer, let result = active.result {
+            do {
+                _ = await active.audioUpdate?.result
+                guard session === active else { throw CaptureError.stoppedUnexpectedly }
+                let end = CMClockGetTime(stream.synchronizationClock ?? CMClockGetHostTimeClock())
+                try await stream.stopCapture()
+                let duration = try await writer.finish(at: end)
+                guard session === active else { throw CaptureError.stoppedUnexpectedly }
+                session = nil
+                return RecordingResult(url: result.url, duration: duration, width: result.width, height: result.height)
+            } catch {
+                if session === active { fail(active.id, error: error, notify: false) }
+                throw error
+            }
+        }
         return try await withCheckedThrowingContinuation { continuation in
             active.finishContinuation = continuation
             active.timeout = timeout(for: active.id)
@@ -256,6 +323,10 @@ final class CaptureEngine {
 
     private func ensureIdle() throws {
         guard session == nil, cleanupTask == nil, !screenshotBusy else { throw CaptureError.busy }
+    }
+
+    func waitForCleanup() async {
+        await cleanupTask?.value
     }
 
     private func shareableContent(onScreenWindowsOnly: Bool = true) async throws -> SCShareableContent {
@@ -416,7 +487,9 @@ final class CaptureEngine {
             // permitting another operation, and before the coordinator removes session files.
             await active.startupTask?.value
             _ = await active.frameStartupTask?.result
+            _ = await active.audioUpdate?.result
             if let stream = active.stream { try? await stream.stopCapture() }
+            await active.writer?.cancel()
             await active.frames?.drain()
             self?.cleanupTask = nil
         }
@@ -459,6 +532,9 @@ private final class CaptureSession {
     var stream: SCStream?
     var delegate: CaptureDelegate?
     var output: SCRecordingOutput?
+    var writer: RecordingWriter?
+    var recordingConfiguration: SCStreamConfiguration?
+    var audioUpdate: Task<Void, Error>?
     var frames: FrameReceiver?
     var result: RecordingResult?
     var started = false

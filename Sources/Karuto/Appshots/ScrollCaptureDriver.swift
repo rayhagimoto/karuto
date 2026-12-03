@@ -16,6 +16,12 @@ final class ScrollCaptureDriver {
     private var progress = AutomaticScrollProgress()
     private static let eventMarker: Int64 = 0x4B415255544F
 
+    var manualKeymap: KeymapConfiguration {
+        get { manualInput.keymap }
+        set { manualInput.keymap = newValue }
+    }
+    var handlesManualShortcuts: Bool { manualInput.isActive }
+
     /// Call before starting the frame stream so an early baseline frame is retained.
     func prepare(target: CaptureTarget, catalog: CaptureCatalog?, inputPoint: CGPoint? = nil) {
         stop()

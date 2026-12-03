@@ -1,4 +1,55 @@
 import AppKit
+import CoreImage.CIFilterBuiltins
+
+@MainActor
+func removeAccentTint(from control: NSControl) {
+    // Keep native control behavior while desaturating the system accent.
+    let filter = CIFilter.colorControls()
+    filter.saturation = 0
+    control.wantsLayer = true
+    control.contentFilters = [filter]
+}
+
+@MainActor
+func settingsCheckbox(title: String = "", target: AnyObject?, action: Selector?) -> NSButton {
+    let checkbox = NSButton(checkboxWithTitle: title, target: target, action: action)
+    removeAccentTint(from: checkbox)
+    return checkbox
+}
+
+@MainActor
+func settingsPopUpButton() -> NSPopUpButton {
+    let button = NSPopUpButton()
+    removeAccentTint(from: button)
+    return button
+}
+
+@MainActor
+enum KarutoWindowStyle {
+    static func configure(_ window: NSWindow, size: NSSize) -> SettingsGlassSurface {
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        let surface = SettingsGlassSurface()
+        surface.frame = NSRect(origin: .zero, size: size)
+        surface.autoresizingMask = [.width, .height]
+        window.contentView = surface
+        window.setContentSize(size)
+        return surface
+    }
+
+    static func show(_ window: NSWindow) {
+        window.makeKeyAndOrderFront(nil)
+        for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let button = window.standardWindowButton(kind), let container = button.superview else { continue }
+            var origin = button.frame.origin
+            origin.x += 6
+            origin.y += container.isFlipped ? 4 : -4
+            button.setFrameOrigin(origin)
+        }
+    }
+}
 
 /// Native material with a single content boundary. Controls live inside the
 /// glass content view, so AppKit owns their compositing and vibrancy.
@@ -8,9 +59,13 @@ final class SettingsGlassSurface: NSView {
 
     init(cornerRadius: CGFloat = 20, interactive: Bool = false) {
         super.init(frame: .zero)
+        content.wantsLayer = true
+        content.layer?.cornerRadius = cornerRadius
+        updateBackdrop()
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular
+            glass.tintColor = NSColor.windowBackgroundColor.withAlphaComponent(0.65)
             glass.cornerRadius = cornerRadius
             if #available(macOS 27.0, *) { glass.effectIsInteractive = interactive }
             glass.contentView = content
@@ -35,6 +90,18 @@ final class SettingsGlassSurface: NSView {
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBackdrop()
+    }
+
+    private func updateBackdrop() {
+        // Subdue color from the desktop while letting the glass show through.
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            content.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.78).cgColor
+        }
+    }
 }
 
 @MainActor
