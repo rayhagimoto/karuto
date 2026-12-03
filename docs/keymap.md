@@ -4,7 +4,7 @@
 
 ## Capture mode preferences
 
-The capture toolbar saves the selected region, timer, and Instant Capture separately for Snapshot and Screen Recording. Scrolling applies only to the current overlay. The next ordinary launch restores the last Area, Window, or Fullscreen snapshot selection, defaulting to Area. The timer defaults to off. Freeze Display applies to still snapshots with the timer off. When an option changes whether selection uses frozen or live content, Karuto reopens the selection overlay with the new source.
+The capture toolbar saves the selected region, timer, and Instant Capture separately for Snapshot and Screen Recording. Scrolling applies only to the current overlay. The next ordinary launch restores the last Area, Window, or Fullscreen snapshot selection, defaulting to Area. The timer defaults to off. Freeze Display applies to still snapshots with the timer off. Karuto updates the backdrop in place when switching between frozen and live content.
 
 ## Command registry
 
@@ -15,8 +15,13 @@ The capture toolbar saves the selected region, timer, and Instant Capture separa
 | Global | Open toolbar, open Area, Window, Fullscreen, Scrolling, or Screen Recording, previous area, restore last capture, stop capture | Open toolbar: Control–Shift–2 |
 | Karuto active, including overlay | Preferences, keyboard shortcuts, close Preferences, quit | Command–comma, Command–Option–comma, Command–W, Command–Q |
 | Capture selection | Confirm, cancel, select last region, undo/redo annotation, Instant Capture, Freeze Display, OCR, capture mode, region, three-second timer toggle | Return, Escape, Command–R, Command–Z, Command–Shift–Z respectively for the first five actions |
+| Capture toolbar | Move between groups or controls, activate the focused control | Up/Down, Left/Right, Space. Shift–Tab is an alternate for the previous group |
+| Annotation text editor | Alignment, formatting, text editing, confirm, finish, insert line break | Command–Shift–L/E/R for alignment, Command–B/I/U for formatting, Return to confirm, Escape to finish, Shift–Return for a line break |
+| Recognized text | Select all or copy selected text | Command–A, Command–C |
+| Selection dimensions | Move between fields, apply, cancel | Tab, Shift–Tab, Return, Escape |
+| Manual scrolling capture | Scroll up or down | Up, Down |
 
-The overlay uses **O** to toggle Recognize Text (OCR) by default. A checked text-viewfinder marks OCR as on. Press Tab or Shift–Tab to move between toolbar groups, actions, and available dimension fields. Left and Right change the mode or region, or move focus between tools. Space activates the focused control. Hover an icon to see its name. Keyboard focus hints include your configured shortcuts.
+By default, `` ` `` switches between Snapshot and Screen Recording, **Tab** hides or shows the capture toolbar, and **O** toggles Recognize Text (OCR). The selection stays visible and adjustable while the toolbar is hidden. **Up** and **Down** move between toolbar groups and available dimension fields. **Left** and **Right** move within a group, and **Space** activates the focused control. **Tab** still moves between fields while editing dimensions.
 
 With Instant Capture off, the overlay offers **Copy screenshot without saving** (Command–C) and **Save screenshot to the Save folder** (Command–S) for selected Area, Window, and Fullscreen snapshots. Both bindings can be changed or cleared. OCR and text fields keep their text-copy behavior.
 
@@ -26,7 +31,9 @@ Recording setup uses the configured confirm/cancel actions too. Native macOS men
 
 `KeymapConfiguration` is a versioned JSON value in UserDefaults (`keymap.v1`), keyed by action ID. Missing actions inherit their defaults, so new commands can be added without discarding existing assignments. Explicit unassignment is represented separately from a missing action. Existing legacy capture-shortcut choices migrate when no keymap is stored. Invalid persisted values fall back safely without crashing.
 
-All current action scopes overlap during capture, so duplicate chords are rejected. `KeymapController` validates proposed changes, acquires new global registrations, then commits the configuration and updates UI/menu labels. `GlobalShortcut` retains unchanged registrations and rolls back newly acquired registrations if any addition fails. A failed edit does not overwrite saved bindings. Global registration failure can be repaired through the GUI without restarting.
+Search in **Settings → Keyboard Shortcuts** by command, group, or assigned keys. Queries such as `algn lft` match abbreviated names, and `cmd+w` matches bindings.
+
+Focused editors get the first chance to handle their shortcuts. Recognized text, selection dimensions, annotation text, and manual scrolling can reuse chords in their own contexts. Global shortcuts and duplicates within overlapping contexts still conflict. `KeymapController` validates proposed changes, acquires new global registrations, then commits the configuration and updates UI/menu labels. `GlobalShortcut` retains unchanged registrations and rolls back newly acquired registrations if any addition fails. A failed edit does not overwrite saved bindings. Global registration failure can be repaired through the GUI without restarting.
 
 ## Recording and dispatch
 

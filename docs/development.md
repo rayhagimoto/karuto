@@ -1,6 +1,6 @@
 # Development and testing
 
-Karuto requires macOS 15 or later, Xcode or Command Line Tools, Rust and Cargo, and `librsvg` (`rsvg-convert`). From the repository root, build and launch with:
+Karuto targets macOS 15 or later. To build it, install Xcode or Command Line Tools with the macOS 27 SDK, Rust and Cargo, and `librsvg` (`rsvg-convert`). From the repository root, build and launch with:
 
 ```sh
 bash scripts/build.sh
@@ -20,6 +20,10 @@ The script tests the Rust stitcher, builds its release library, and runs Swift t
 ## Manual checks
 
 For the affected workflow, check selection and capture on each available display, permission denial and recovery, and the resulting file or clipboard content. For recording changes, play back the output and check the selected audio sources. For scrolling changes, exercise automatic and manual scrolling in a browser or native app and inspect the stitched result. Check visible UI changes in the running app.
+
+## Releases
+
+Update the app version and build number in `Resources/Info.plist` and summarize user-visible changes in the root changelog. Review the release PR against `main`, run the test suite, and smoke-test a complete app build. After merging, tag the verified commit on `main` and use the changelog to write the GitHub release notes. Mark Alpha releases as pre-releases. Publish the tagged source with instructions to clone the tag and build Karuto locally.
 
 ## Memory measurements
 
