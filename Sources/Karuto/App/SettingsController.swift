@@ -40,21 +40,13 @@ final class SettingsController: NSObject, NSWindowDelegate {
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 680), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "Karuto Settings"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
         // The full-size glass header extends below the native title-bar strip.
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentMinSize = NSSize(width: 900, height: 680)
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        let surface = SettingsGlassSurface()
-        surface.frame = NSRect(x: 0, y: 0, width: 900, height: 680)
-        surface.autoresizingMask = [.width, .height]
-        window.contentView = surface
+        let surface = KarutoWindowStyle.configure(window, size: NSSize(width: 900, height: 680))
         let root = surface.content
-        window.setContentSize(NSSize(width: 900, height: 680))
 
         let sidebar = NSView()
         sidebar.translatesAutoresizingMaskIntoConstraints = false
@@ -119,7 +111,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         showSection(selectedSection)
         if let lastWindowFrame { window.setFrame(lastWindowFrame, display: false) }
         else { window.center() }
-        window.makeKeyAndOrderFront(nil)
+        KarutoWindowStyle.show(window)
         window.makeFirstResponder(root)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -174,19 +166,19 @@ final class SettingsController: NSObject, NSWindowDelegate {
             setupView = form
             addCard(form, to: column)
         case .general:
-            let autoSave = NSButton(checkboxWithTitle: "", target: self, action: #selector(autoSaveChanged(_:)))
+            let autoSave = settingsCheckbox(target: self, action: #selector(autoSaveChanged(_:)))
             autoSave.state = settings.autoSave ? .on : .off
             autoSave.setAccessibilityLabel("Automatically save screenshots")
             let group = SettingsCard()
             group.addRow(title: "Automatically save screenshots", detail: "Save screenshots to your save folder. Screen recordings always save there.", control: autoSave)
-            let autoSaveScrolling = NSButton(checkboxWithTitle: "", target: self, action: #selector(autoSaveScrollingChanged(_:)))
+            let autoSaveScrolling = settingsCheckbox(target: self, action: #selector(autoSaveScrollingChanged(_:)))
             autoSaveScrolling.state = settings.autoSaveScrollingScreenshots ? .on : .off
             autoSaveScrolling.setAccessibilityLabel("Automatically save scrolling screenshots")
             group.addRow(title: "Automatically save scrolling screenshots", detail: "Save completed scrolling captures to your save folder.", control: autoSaveScrolling)
             let choose = ClosureButton(title: "Choose…") { [weak self] in self?.chooseFolder() }
             group.addRow(title: "Save folder", detail: settings.saveFolder.path, control: choose)
             folderLabel = group.lastDetailLabel
-            let autoCopy = NSButton(checkboxWithTitle: "", target: self, action: #selector(autoCopyChanged(_:)))
+            let autoCopy = settingsCheckbox(target: self, action: #selector(autoCopyChanged(_:)))
             autoCopy.state = settings.autoCopyScreenshots ? .on : .off
             autoCopy.setAccessibilityLabel("Automatically copy screenshots")
             group.addRow(title: "Automatically copy screenshots", detail: "Copy each screenshot to the clipboard. Videos are excluded.", control: autoCopy)
@@ -194,7 +186,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
             addCard(PreviewSettingsForm(settings: settings), to: column)
             column.addArrangedSubview(captureLabel("Captures are stored locally on your Mac.", size: 12))
         case .appearance:
-            let appearance = NSPopUpButton()
+            let appearance = settingsPopUpButton()
             appearance.addItems(withTitles: AppearancePreference.allCases.map(\.rawValue))
             appearance.selectItem(withTitle: settings.appearance.rawValue)
             appearance.target = self
@@ -202,7 +194,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
             appearance.setAccessibilityLabel("Appearance")
             let appearanceCard = SettingsCard()
             appearanceCard.addRow(title: "Appearance", detail: "Choose the app’s appearance.", control: appearance)
-            let appIcon = NSPopUpButton()
+            let appIcon = settingsPopUpButton()
             appIcon.addItems(withTitles: AppIconPreference.allCases.map(\.rawValue))
             appIcon.selectItem(withTitle: settings.appIcon.rawValue)
             appIcon.target = self
@@ -211,20 +203,20 @@ final class SettingsController: NSObject, NSWindowDelegate {
             appearanceCard.addRow(title: "App icon", detail: "Choose Karuto’s icon independently of app appearance.", control: appIcon)
             addCard(appearanceCard, to: column)
         case .capture:
-            let shadow = NSButton(checkboxWithTitle: "", target: self, action: #selector(shadowChanged(_:)))
+            let shadow = settingsCheckbox(target: self, action: #selector(shadowChanged(_:)))
             shadow.state = settings.includeShadow ? .on : .off
             shadow.setAccessibilityLabel("Include window shadows")
             let group = SettingsCard()
             group.addRow(title: "Window shadows", detail: "Include the natural shadow around windows.", control: shadow)
-            let instant = NSButton(checkboxWithTitle: "", target: self, action: #selector(instantCaptureChanged(_:)))
+            let instant = settingsCheckbox(target: self, action: #selector(instantCaptureChanged(_:)))
             instant.state = settings.instantCapture ? .on : .off
             instant.setAccessibilityLabel("Instant Capture")
             group.addRow(title: "Instant Capture", detail: "Capture Area snapshots on mouse release.", control: instant)
-            let freeze = NSButton(checkboxWithTitle: "", target: self, action: #selector(freezeDisplayChanged(_:)))
+            let freeze = settingsCheckbox(target: self, action: #selector(freezeDisplayChanged(_:)))
             freeze.state = settings.freezeDisplay ? .on : .off
             freeze.setAccessibilityLabel("Freeze Display During Capture")
             group.addRow(title: "Freeze Display", detail: "Select from a still image when taking a snapshot with the timer off.", control: freeze)
-            let automatic = NSButton(checkboxWithTitle: "", target: self, action: #selector(automaticScrollingChanged(_:)))
+            let automatic = settingsCheckbox(target: self, action: #selector(automaticScrollingChanged(_:)))
             automatic.state = settings.automaticScrolling ? .on : .off
             automatic.setAccessibilityLabel("Automatically scroll")
             group.addRow(title: "Automatically scroll", detail: "Scroll for you during Appshot capture. Switch to manual at any time.", control: automatic)
@@ -288,18 +280,10 @@ final class SettingsController: NSObject, NSWindowDelegate {
         let frame = NSRect(origin: .zero, size: size)
         let panel = RecordingOptionsPanel(contentRect: frame, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         panel.title = "Screen Recording"
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
         panel.isReleasedWhenClosed = false
         panel.contentMinSize = size
-        let surface = SettingsGlassSurface()
-        surface.frame = frame
-        surface.autoresizingMask = [.width, .height]
-        panel.contentView = surface
+        let surface = KarutoWindowStyle.configure(panel, size: size)
         let root = surface.content
-        panel.setContentSize(size)
         let column = NSStackView()
         column.orientation = .vertical; column.alignment = .leading; column.spacing = 20
         column.translatesAutoresizingMaskIntoConstraints = false
@@ -335,7 +319,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         addCard(footer, to: column)
         panel.center()
         NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+        KarutoWindowStyle.show(panel)
         let keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak panel] event in
             let consumed = MainActor.assumeIsolated {
                 guard let self, let panel, NSApp.modalWindow === panel,
@@ -468,6 +452,7 @@ private final class SetupSettingsForm: NSStackView {
         addCard(permissions)
 
         let login = SettingsCard()
+        removeAccentTint(from: startup)
         startup.target = self
         startup.action = #selector(startupChanged)
         startup.setAccessibilityLabel("Launch Karuto at login")
@@ -544,7 +529,7 @@ private final class SetupSettingsForm: NSStackView {
 @MainActor
 private final class PreviewSettingsForm: SettingsCard {
     private let settings: AppSettings
-    private let behavior = NSPopUpButton()
+    private let behavior = settingsPopUpButton()
     private let seconds = NSTextField()
     private let stepper = NSStepper()
 
@@ -612,11 +597,11 @@ private final class RecordingOptionsForm: NSStackView {
     private let systemAudio = RecordingAudioButton()
     private let microphone = RecordingAudioButton()
     private let microphoneStatus = captureLabel("", size: 10)
-    private let cursor = NSButton(checkboxWithTitle: "Show pointer", target: nil, action: nil)
+    private let cursor = settingsCheckbox(title: "Show pointer", target: nil, action: nil)
     private let devices: [AVCaptureDevice]
-    private let deviceMenu = NSPopUpButton()
-    private let resolution = NSPopUpButton()
-    private let frameRate = NSPopUpButton()
+    private let deviceMenu = settingsPopUpButton()
+    private let resolution = settingsPopUpButton()
+    private let frameRate = settingsPopUpButton()
 
     init(options: RecordingOptions) {
         devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices
@@ -715,9 +700,9 @@ private final class RecordingOptionsForm: NSStackView {
             let symbol = enabled ? enabledSymbol : disabledSymbol
             toggle.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 18, weight: .regular))
-            toggle.contentTintColor = enabled ? .alternateSelectedControlTextColor : .secondaryLabelColor
+            toggle.contentTintColor = enabled ? .white : .secondaryLabelColor
             toggle.effectiveAppearance.performAsCurrentDrawingAppearance {
-                let background = enabled ? NSColor.controlAccentColor : NSColor.labelColor.withAlphaComponent(0.08)
+                let background = enabled ? NSColor(white: 0.4, alpha: 1) : NSColor.labelColor.withAlphaComponent(0.08)
                 toggle.layer?.backgroundColor = background.cgColor
             }
             toggle.toolTip = enabled ? "Turn off \(title.lowercased()) recording" : "Turn on \(title.lowercased()) recording"

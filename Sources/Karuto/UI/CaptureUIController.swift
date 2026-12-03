@@ -23,10 +23,14 @@ final class CaptureUIController: NSObject {
     private var scrollHoverWindowID: UInt32?
     private var hoverAreaLabel = ""
     var onCancel: (() -> Void)?
-    var onSelectionSourceChange: ((CaptureMode?) -> Void)?
+    var onSelectionSourceChange: (() -> Void)?
+    var allowsRecording = true {
+        didSet { shortcutButtons[.recordingMode]?.isEnabled = allowsRecording }
+    }
     var onOpenKeymap: (() -> Void)?
     var onOpenPreferences: (() -> Void)?
     var keymap: KeymapController? { didSet { refreshKeymap() } }
+    private var shortcutConfiguration: KeymapConfiguration { keymap?.configuration ?? KeymapConfiguration() }
     var instantCapture: Bool {
         get { preferences.instantCapture }
         set {
@@ -76,14 +80,13 @@ final class CaptureUIController: NSObject {
             settings?.saveCapturePreferences(newValue, for: mode)
         }
     }
-    private var region: CaptureRegion { preferences.region }
+    private var region: CaptureRegion = .area
     private var target: CaptureTarget?
     private var overlayPanels: [CapturePanel] = []
     private var overlays: [SelectionOverlayView] = []
     private var toolbar: CapturePanel?
     private var toolbarScale: Double
-    private var toolbarHiddenForInk = false
-    private var toolbarRevealTask: Task<Void, Never>?
+    private var usesAutomaticToolbarVisibility = true
     private var lastToolbarFrame: CGRect?
     private var regionButtons: [CaptureRegion: CaptureToolbarButton] = [:]
     private let sizeControl = SelectionSizeControl()
@@ -95,7 +98,7 @@ final class CaptureUIController: NSObject {
     private var shortcutButtons: [ShortcutAction: CaptureToolbarButton] = [:]
     private var eventMonitor: Any?
     private var hoverArea: CGRect?
-    private var windowLocked = false
+    private var targetLocked = false
     private var hostDisplay: CaptureDisplay?
     private var priorApp: NSRunningApplication?
 
@@ -117,14 +120,8 @@ final class CaptureUIController: NSObject {
         editor.presentMenu = { [weak self] menu, button in self?.showMenu(menu, from: button) }
         editor.onPaletteResize = { [weak self] in self?.updateSizeControl() }
         editor.onSelectTool = { [weak self] tool in
-            guard let self else { return }
-            if tool == .select {
-                if toolbarHiddenForInk { toolbar?.orderFrontRegardless() }
-                toolbarHiddenForInk = false
-            } else {
-                toolbar?.orderOut(nil)
-                toolbarHiddenForInk = true
-            }
+            guard let self, usesAutomaticToolbarVisibility else { return }
+            setToolbarVisible(tool == .select)
         }
         sizeControl.onResize = { [weak self] size in self?.applyDimensions(size) }
         loadPreferences()
@@ -138,32 +135,27 @@ final class CaptureUIController: NSObject {
             }
         }
         if let initialRegion, mode.supports(initialRegion) { preferences.region = initialRegion }
+        region = preferences.region
     }
 
     isolated deinit {
         scrollSuggestionTask?.cancel()
-        toolbarRevealTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
-    var focusedToolbarLabel: String? {
-        guard toolbar?.isKeyWindow == true else { return nil }
-        return (toolbar?.firstResponder as? CaptureToolbarButton)?.accessibilityLabel()
-    }
-
-    func present(catalog: CaptureCatalog, initialRegion: CaptureRegion? = nil, frozenFrames: [UInt32: CGImage] = [:],
-                 previousMode: CaptureMode? = nil, restoringFocus label: String? = nil) {
+    func present(catalog: CaptureCatalog, initialRegion: CaptureRegion? = nil, frozenFrames: [UInt32: CGImage] = [:]) {
         dismiss()
         self.catalog = catalog
-        if let initialRegion, mode.supports(initialRegion) { preferences.region = initialRegion }
-        target = nil
-        windowLocked = false
+        if let initialRegion, mode.supports(initialRegion) {
+            preferences.region = initialRegion
+            region = initialRegion
+        }
         priorApp = NSWorkspace.shared.frontmostApplication
         let point = NSEvent.mouseLocation
         hostDisplay = catalog.displays.first(where: { $0.frame.contains(point) }) ?? catalog.displays.first
         guard let hostDisplay else { return }
         for display in catalog.displays {
-            let panel = CapturePanel(contentRect: display.frame, level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
+            let panel = CapturePanel(contentRect: display.frame, level: CapturePanel.selectionCanvasLevel)
             panel.hasShadow = false
             let view = makeSelectionOverlay(for: display, frozenFrame: frozenFrames[display.id])
             // Keep AppKit's interactive Live Text view beside the layer-hosting canvas.
@@ -175,10 +167,6 @@ final class CaptureUIController: NSObject {
             overlayPanels.append(panel)
         }
         makeToolbar(on: hostDisplay)
-        if let previousMode, let index = CaptureMode.allCases.firstIndex(of: previousMode) {
-            modeControl?.select(index)
-            toolbar?.contentView?.layoutSubtreeIfNeeded()
-        }
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
             let consumed = MainActor.assumeIsolated {
                 guard let self else { return false }
@@ -205,13 +193,29 @@ final class CaptureUIController: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(refreshCursorAfterActivation),
                                                name: NSApplication.didBecomeActiveNotification, object: NSApp)
         NSApp.activate(ignoringOtherApps: true)
-        toolbar?.makeKeyAndOrderFront(nil)
+        toolbar?.orderFrontRegardless()
+        toolbar?.makeKey()
         resetSelection()
-        let restored = label.flatMap { name in
-            focusGroups.joined().first { $0.isEnabled && $0.accessibilityLabel() == name }
-        }
-        toolbar?.makeFirstResponder(restored ?? toolbar?.contentView)
+        toolbar?.makeFirstResponder(toolbar?.contentView)
         refreshCursor(at: NSEvent.mouseLocation)
+    }
+
+    func updateSelectionSource(catalog: CaptureCatalog, frozenFrames: [UInt32: CGImage] = [:]) {
+        self.catalog = catalog
+        invalidateScrollSuggestion()
+        hoverArea = nil
+        if case .window(let id) = target, !catalog.windows.contains(where: { $0.id == id }) {
+            target = nil
+            targetLocked = false
+        }
+        overlays.forEach { $0.setFrozenFrame(frozenFrames[$0.display.id], visible: usesFrozenSelection) }
+        clearTextPreviews()
+        if overlays.contains(where: \.isInteracting) { drawSelection() }
+        else { refreshSelection() }
+        if target == nil, let display = overlays.first(where: { $0.display.frame.contains(NSEvent.mouseLocation) })?.display,
+           toolbar?.isVisible != true || toolbar?.frame.contains(NSEvent.mouseLocation) != true {
+            pointerMoved(NSEvent.mouseLocation, display: display)
+        }
     }
 
     @objc private func refreshCursorAfterActivation() { refreshCursor(at: NSEvent.mouseLocation) }
@@ -221,7 +225,7 @@ final class CaptureUIController: NSObject {
     func refreshCursor(at point: CGPoint) {
         if editor.containsPalette(point) {
             NSCursor.arrow.set()
-        } else if let toolbar, !toolbarHiddenForInk, !toolbar.ignoresMouseEvents, toolbar.frame.contains(point), let root = toolbar.contentView {
+        } else if let toolbar, toolbar.isVisible, toolbar.frame.contains(point), let root = toolbar.contentView {
             clearHoverArea()
             let hit = root.hitTest(toolbar.convertPoint(fromScreen: point))
             let editable = (hit as? NSTextField)?.isEditable == true || (hit as? NSTextView)?.isEditable == true
@@ -250,19 +254,17 @@ final class CaptureUIController: NSObject {
 
     func dismiss() {
         target = nil
+        usesAutomaticToolbarVisibility = true
         sizeControl.removeFromSuperview()
-        toolbarHiddenForInk = false
-        editor.clear()
         stageAreaForEditing = false
         invalidateScrollSuggestion()
         selectedScrollPoint = nil
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: NSApp)
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
         eventMonitor = nil
-        toolbarRevealTask?.cancel()
-        toolbarRevealTask = nil
         toolbar?.orderOut(nil)
         toolbar = nil
+        editor.clear()
         clearTextPreviews()
         overlayPanels.forEach { $0.orderOut(nil) }
         overlayPanels.removeAll()
@@ -276,6 +278,21 @@ final class CaptureUIController: NSObject {
         timerControl = nil
         hint = nil
         NSCursor.arrow.set()
+    }
+
+    private func setToolbarVisible(_ visible: Bool) {
+        guard let toolbar, toolbar.isVisible != visible else { return }
+        let pointer = NSEvent.mouseLocation
+        if visible {
+            toolbar.orderFrontRegardless()
+        } else {
+            if toolbar.isKeyWindow {
+                let canvas = overlayPanels.first { $0.frame.contains(pointer) } ?? overlayPanels.first
+                canvas?.makeKey()
+            }
+            toolbar.orderOut(nil)
+        }
+        refreshCursor(at: pointer)
     }
 
     private func cancel() {
@@ -294,15 +311,14 @@ final class CaptureUIController: NSObject {
         let adjustableArea: Bool
         if case .area = target { adjustableArea = usesArea && (region != .area || !captureOnRelease) }
         else { adjustableArea = false }
-        guard dragging || adjustableArea else { cancel(); return }
+        guard dragging || adjustableArea || targetLocked else { cancel(); return }
         overlays.forEach { $0.cancelInteraction() }
         stageAreaForEditing = false
-        revealToolbarAfterDrag()
         target = nil
         hoverArea = nil
         invalidateScrollSuggestion()
         selectedScrollPoint = nil
-        windowLocked = false
+        targetLocked = false
         refreshSelection()
     }
 
@@ -354,13 +370,13 @@ final class CaptureUIController: NSObject {
                 hoverAreaLabel = ""
             }
             refreshSelection()
-        } else if selectingWindow && !windowLocked {
+        } else if selectingWindow && !targetLocked {
             let hit = catalog.windows.first { $0.frame.contains(point) }
             let next = hit.map { CaptureTarget.window(id: $0.id) }
             guard target != next else { return }
             target = next
             refreshSelection()
-        } else if selectingDisplay {
+        } else if selectingDisplay && !targetLocked {
             let next = CaptureTarget.display(id: display.id)
             guard target != next else { return }
             target = next
@@ -425,8 +441,10 @@ final class CaptureUIController: NSObject {
     }
 
     fileprivate func clicked(_ point: CGPoint, display: CaptureDisplay) {
-        if selectingWindow { windowLocked = false; pointerMoved(point, display: display); windowLocked = true }
-        else if selectingDisplay { pointerMoved(point, display: display) }
+        guard selectingWindow || selectingDisplay else { return }
+        targetLocked = false
+        pointerMoved(point, display: display)
+        targetLocked = target != nil
     }
 
     fileprivate func areaChanged(_ rect: CGRect, display: CaptureDisplay) {
@@ -446,50 +464,37 @@ final class CaptureUIController: NSObject {
         confirm()
     }
 
-    fileprivate func hideToolbarForDrag() {
-        if !sizeControl.isHidden { sizeControl.isHidden = true }
-        guard let toolbar, !toolbar.ignoresMouseEvents || toolbarRevealTask != nil else { return }
+    fileprivate func hideSelectionAccessoriesForDrag() {
+        guard !sizeControl.isHidden else { return }
+        sizeControl.isHidden = true
         editor.hideDuringAdjustment()
-        toolbarRevealTask?.cancel()
-        toolbarRevealTask = nil
-        toolbar.ignoresMouseEvents = true
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0
-            toolbar.animator().alphaValue = 0
-        }
-    }
-
-    fileprivate func revealToolbarAfterDrag() {
-        guard let toolbar, toolbar.ignoresMouseEvents, toolbarRevealTask == nil else { return }
-        toolbarRevealTask = Task { [weak self, weak toolbar] in
-            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-            guard let self, let toolbar, self.toolbar === toolbar else { return }
-            toolbarRevealTask = nil
-            toolbar.ignoresMouseEvents = false
-            await NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.15
-                toolbar.animator().alphaValue = 1
-            }
-        }
     }
 
     fileprivate var usesArea: Bool { !selectingWindow && !selectingDisplay }
 
     func setRegion(_ newRegion: CaptureRegion) {
         guard mode.supports(newRegion) else { return }
+        if preferences.region != newRegion { preferences.region = newRegion }
+        if region == newRegion, !overlays.contains(where: \.isInteracting) { return }
         let wasFrozen = usesFrozenSelection
-        if region != newRegion { preferences.region = newRegion }
-        resetSelection()
+        let oldRegion = region
+        region = newRegion
+        if newRegion == .scrolling {
+            target = scrollingArea()
+            targetLocked = false
+        }
+        resetSelection(keepingTarget: newRegion == .scrolling || (oldRegion == .scrolling && newRegion == .area))
         selectionSourceChanged(from: wasFrozen)
     }
 
     func setMode(_ newMode: CaptureMode) {
-        guard mode != newMode else { return }
+        guard mode != newMode, newMode != .screenRecording || allowsRecording else { return }
         let wasFrozen = usesFrozenSelection
-        let previousMode = mode
+        let oldRegion = region
         mode = newMode
-        resetSelection()
-        selectionSourceChanged(from: wasFrozen, previousMode: previousMode)
+        region = target == nil ? preferences.region : (mode.supports(oldRegion) ? oldRegion : .area)
+        resetSelection(keepingTarget: target != nil)
+        selectionSourceChanged(from: wasFrozen)
     }
 
     func setDelay(_ seconds: Int) {
@@ -497,27 +502,43 @@ final class CaptureUIController: NSObject {
         let wasFrozen = usesFrozenSelection
         preferences.delaySeconds = seconds
         updateModeControls()
-        if wasFrozen != usesFrozenSelection {
-            overlays.forEach { $0.showFrozenFrame(usesFrozenSelection) }
-        }
         selectionSourceChanged(from: wasFrozen)
     }
 
-    private func selectionSourceChanged(from wasFrozen: Bool, previousMode: CaptureMode? = nil) {
+    private func selectionSourceChanged(from wasFrozen: Bool) {
         guard wasFrozen != usesFrozenSelection else { return }
+        overlays.forEach { $0.showFrozenFrame(usesFrozenSelection) }
         if menuIsTracking { pendingSourceChange = true }
-        else { onSelectionSourceChange?(previousMode) }
+        else { onSelectionSourceChange?() }
     }
 
-    private func resetSelection() {
+    private func scrollingArea() -> CaptureTarget? {
+        switch target {
+        case .area: return target
+        case .display(let id):
+            return catalog.displays.first { $0.id == id }.map { .area(displayID: id, rect: $0.frame) }
+        case .window(let id):
+            guard let frame = catalog.windows.first(where: { $0.id == id })?.frame else { return nil }
+            return catalog.displays.compactMap { display -> (UInt32, CGRect)? in
+                let crop = display.frame.intersection(frame)
+                return !crop.isNull && crop.width >= 2 && crop.height >= 2 ? (display.id, crop) : nil
+            }.max { $0.1.width * $0.1.height < $1.1.width * $1.1.height }
+                .map { .area(displayID: $0.0, rect: $0.1) }
+        case nil: return nil
+        }
+    }
+
+    private func resetSelection(keepingTarget: Bool = false) {
         editor.clear()
-        stageAreaForEditing = false
+        stageAreaForEditing = keepingTarget && region == .area
         invalidateScrollSuggestion()
-        selectedScrollPoint = nil
+        if region != .scrolling || !keepingTarget { selectedScrollPoint = nil }
         hoverArea = nil
-        windowLocked = false
-        target = nil
-        if selectingDisplay, let hostDisplay { target = .display(id: hostDisplay.id) }
+        if !keepingTarget {
+            targetLocked = false
+            let display = catalog.displays.first { $0.frame.contains(NSEvent.mouseLocation) } ?? hostDisplay
+            target = selectingDisplay ? display.map { .display(id: $0.id) } : nil
+        }
         for (buttonRegion, button) in regionButtons {
             button.isEnabled = mode.supports(buttonRegion)
             button.state = buttonRegion == region ? .on : .off
@@ -531,7 +552,6 @@ final class CaptureUIController: NSObject {
             updateAccessibilityHelp(for: $0)
             $0.showFrozenFrame(usesFrozenSelection)
         }
-        revealToolbarAfterDrag()
         refreshSelection()
     }
 
@@ -701,7 +721,6 @@ final class CaptureUIController: NSObject {
         root.setAccessibilityElement(true)
         root.setAccessibilityRole(.group)
         root.setAccessibilityLabel("Karuto capture toolbar")
-        root.setAccessibilityHelp("Tab between groups. Use arrow keys within a group and Space to activate a control. Drag the toolbar to move it.")
         root.onMove = { [weak self] frame in
             self?.lastToolbarFrame = frame
             self?.updateSizeControl()
@@ -737,6 +756,7 @@ final class CaptureUIController: NSObject {
             }
             button.isRegionTile = true
             shortcutButtons[mode == .snapshot ? .snapshotMode : .recordingMode] = button
+            button.isEnabled = mode == .snapshot || allowsRecording
             return button
         }
         let selector = CaptureModeSelector(buttons: modes)
@@ -825,14 +845,14 @@ final class CaptureUIController: NSObject {
         root.installContent(content)
         let previous = lastToolbarFrame.flatMap { display.frame.contains(CGPoint(x: $0.midX, y: $0.midY)) ? $0 : nil }
         let origin = CGPoint(x: (previous?.midX ?? display.frame.midX) - content.frame.width / 2, y: previous?.minY ?? display.frame.minY + 55)
-        let panel = CapturePanel(contentRect: CGRect(origin: origin, size: content.frame.size), level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3))
+        let panel = CapturePanel(contentRect: CGRect(origin: origin, size: content.frame.size), level: CapturePanel.selectionToolbarLevel)
         panel.contentMinSize = .zero
         let visibleFrame = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.id })?.visibleFrame ?? display.frame
         panel.contentView = root
         panel.initialFirstResponder = root
         root.fit(within: visibleFrame)
-        updateShortcutHints()
         toolbar = panel
+        updateShortcutHints()
     }
 
     private func shortcutLabel(_ name: String, action: ShortcutAction) -> String {
@@ -845,12 +865,38 @@ final class CaptureUIController: NSObject {
             button.focusHint = shortcutLabel(button.accessibilityLabel() ?? action.title, action: action)
             button.shortcut = keymap?.configuration.binding(for: action)?.displayString
         }
+        let navigation: [ShortcutAction] = [.nextToolbarGroup, .previousToolbarGroup, .previousToolbarGroupAlternate,
+                                            .nextToolbarControl, .previousToolbarControl, .activateToolbarControl]
+        let hints = navigation.compactMap { action in
+            shortcutConfiguration.binding(for: action).map { "\(action.title) · \($0.displayString)." }
+        }
+        toolbar?.contentView?.setAccessibilityHelp((hints + ["Drag the toolbar to move it."]).joined(separator: " "))
     }
 
     func refreshKeymap() {
+        editor.keymap = keymap
         updateShortcutHints()
         overlays.forEach { updateAccessibilityHelp(for: $0) }
         refreshSelection()
+    }
+
+    func handleFocusedCaptureKeyEvent(_ event: NSEvent) -> Bool {
+        if editor.isTyping { return editor.handleTextKeyEvent(event) }
+        guard let binding = ShortcutBinding(event: event) else { return false }
+        if event.window === sizeControl.window, sizeControl.isEditing {
+            guard let action = shortcutConfiguration.action(for: binding, in: .selectionDimensions) else { return false }
+            return sizeControl.handleShortcut(action)
+        }
+        guard capturesText, let preview = textPreview(for: event.window) else { return false }
+        switch shortcutConfiguration.action(for: binding, in: .recognizedText) {
+        case .copyRecognizedTextSelection:
+            copyText(preview.text.selectedText)
+        case .selectAllRecognizedText:
+            let string = preview.text.text
+            if !string.isEmpty { preview.text.selectedRanges = [string.startIndex..<string.endIndex] }
+        default: return false
+        }
+        return true
     }
 
     private var confirmInstruction: String {
@@ -863,7 +909,9 @@ final class CaptureUIController: NSObject {
 
     private func updateAccessibilityHelp(for view: SelectionOverlayView) {
         if capturesText {
-            view.setAccessibilityHelp("Double-click a word to copy it. Drag over text and press Command-C to copy a passage.")
+            let copy = shortcutConfiguration.binding(for: .copyRecognizedTextSelection)
+                .map { " Drag over text and press \($0.displayString) to copy a passage." } ?? ""
+            view.setAccessibilityHelp("Double-click a word to copy it." + copy)
             return
         }
         view.updateAccessibilityHelp(capturesOnRelease: region == .area && captureOnRelease,
@@ -875,24 +923,13 @@ final class CaptureUIController: NSObject {
     func handleKeyEvent(_ event: NSEvent) -> Bool {
         guard !menuIsTracking, NSApp.modalWindow == nil, !event.isARepeat,
               keymap?.isRecordingShortcut != true else { return false }
-        if event.window === sizeControl.window, sizeControl.isEditing { return false }
-        if editor.isTyping { return editor.handleTextKeyEvent(event) }
+        if handleFocusedCaptureKeyEvent(event) { return true }
+        if editor.isTyping || (event.window === sizeControl.window && sizeControl.isEditing) { return false }
         if let field = event.window?.firstResponder as? NSTextView, field.isEditable { return false }
         let action = keymap?.action(for: event, in: .overlay)
-        if action == nil, navigateToolbar(event) { return true }
-        if capturesText, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
-           let preview = textPreview(for: event.window) {
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "c":
-                copyText(preview.text.selectedText)
-                return true
-            case "a":
-                let string = preview.text.text
-                if !string.isEmpty { preview.text.selectedRanges = [string.startIndex..<string.endIndex] }
-                return true
-            default: break
-            }
-        }
+        let navigation = keymap == nil ? ShortcutBinding(event: event).flatMap { shortcutConfiguration.action(for: $0, in: .overlay) }
+            : action
+        if navigateToolbar(navigation, in: event.window) { return true }
         guard let action else { return false }
         if action == .copyScreenshot || action == .saveScreenshot {
             guard let window = event.window, !(window.firstResponder is NSTextView),
@@ -904,27 +941,26 @@ final class CaptureUIController: NSObject {
     }
 
     private func focusGroup(_ index: Int) {
-        guard focusGroups.indices.contains(index) else { return }
+        guard let toolbar, toolbar.isVisible, focusGroups.indices.contains(index) else { return }
         let group = focusGroups[index].filter { $0.isEnabled }
         let selected = group.first { $0.accessibilityRole() == .radioButton && ($0.accessibilityValue() as? Int) == 1 }
         guard let button = selected ?? group.first else { return }
-        toolbar?.makeKey()
-        toolbar?.makeFirstResponder(button)
+        toolbar.makeKey()
+        toolbar.makeFirstResponder(button)
     }
 
-    private func navigateToolbar(_ event: NSEvent) -> Bool {
-        guard let toolbar, let window = event.window, window === toolbar || overlayPanels.contains(where: { $0 === window }),
-              !toolbarHiddenForInk, !toolbar.ignoresMouseEvents else { return false }
-        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    private func navigateToolbar(_ action: ShortcutAction?, in window: NSWindow?) -> Bool {
+        guard let toolbar, toolbar.isVisible, let window,
+              window === toolbar || overlayPanels.contains(where: { $0 === window }) else { return false }
         var focused = window.firstResponder as? CaptureToolbarButton
         if focused == nil, (window === toolbar && window.firstResponder === toolbar.contentView || overlayPanels.contains(where: { $0 === window })),
-           modifiers.isEmpty, event.keyCode == 123 || event.keyCode == 124 {
+           action == .nextToolbarControl || action == .previousToolbarControl {
             focusGroup(1)
             focused = toolbar.firstResponder as? CaptureToolbarButton
         }
         let group = focusGroups.firstIndex { buttons in buttons.contains { $0 === focused } }
-        if event.keyCode == 48, modifiers.isEmpty || modifiers == [.shift] {
-            let backwards = modifiers.contains(.shift)
+        if action == .nextToolbarGroup || action == .previousToolbarGroup || action == .previousToolbarGroupAlternate {
+            let backwards = action != .nextToolbarGroup
             let stops = focusGroups.indices.filter { focusGroups[$0].contains { $0.isEnabled } }
             guard let first = stops.first, let last = stops.last else { return false }
             let position = group.flatMap { stops.firstIndex(of: $0) }
@@ -938,15 +974,15 @@ final class CaptureUIController: NSObject {
             }
             return true
         }
-        guard modifiers.isEmpty, let focused, let group else { return false }
-        if event.keyCode == 49 {
+        guard let focused, let group else { return false }
+        if action == .activateToolbarControl {
             if focused.isEnabled { focused.performClick(nil) }
             return true
         }
-        guard event.keyCode == 123 || event.keyCode == 124 else { return false }
+        guard action == .nextToolbarControl || action == .previousToolbarControl else { return false }
         let peers = focusGroups[group].filter { $0.isEnabled }
         guard peers.count > 1, let index = peers.firstIndex(of: focused) else { return false }
-        let step = event.keyCode == 123 ? -1 : 1
+        let step = action == .previousToolbarControl ? -1 : 1
         let next = peers[(index + peers.count + step) % peers.count]
         toolbar.makeFirstResponder(next)
         if next.accessibilityRole() == .radioButton { next.performClick(nil) }
@@ -993,8 +1029,18 @@ final class CaptureUIController: NSObject {
             guard mode.supports(.scrolling) else { return false }
             setRegion(.scrolling)
         case .timerMode: setDelay(delaySeconds == 0 ? 3 : 0)
+        case .toggleCaptureMode:
+            guard mode == .screenRecording || allowsRecording else { return false }
+            setMode(mode == .snapshot ? .screenRecording : .snapshot)
+        case .toggleToolbarVisibility:
+            guard let toolbar else { return false }
+            let visible = !toolbar.isVisible
+            usesAutomaticToolbarVisibility = false
+            setToolbarVisible(visible)
         case .snapshotMode: setMode(.snapshot)
-        case .recordingMode: setMode(.screenRecording)
+        case .recordingMode:
+            guard allowsRecording else { return false }
+            setMode(.screenRecording)
         default: return false
         }
         return true
@@ -1125,10 +1171,10 @@ final class CaptureUIController: NSObject {
         if openedByMouse, sender.window?.firstResponder === sender {
             sender.window?.makeFirstResponder(sender.window?.contentView)
         }
-        // Restart selection only after the menu has finished using its window.
+        // Switch the selection source after menu tracking ends.
         if pendingSourceChange {
             pendingSourceChange = false
-            onSelectionSourceChange?(nil)
+            onSelectionSourceChange?()
         }
         let navigation = pendingNavigation
         pendingNavigation = nil
@@ -1320,8 +1366,12 @@ private final class SelectionOverlayView: NSView {
     }
 
     func releaseFrozenFrame() {
-        showFrozenFrame(false)
-        frozenFrame = nil
+        setFrozenFrame(nil, visible: false)
+    }
+
+    func setFrozenFrame(_ frame: CGImage?, visible: Bool) {
+        frozenFrame = frame
+        showFrozenFrame(visible)
     }
 
     func updateAccessibilityHelp(capturesOnRelease: Bool, confirmation: String, cancellation: String) {
@@ -1363,6 +1413,7 @@ private final class SelectionOverlayView: NSView {
     override func mouseDown(with event: NSEvent) {
         let point = global(event)
         if controller?.editor.begin(at: point, displayID: display.id, clickCount: event.clickCount) == true { return }
+        if let panel = window as? CapturePanel, !panel.isKeyWindow { panel.makeKey() }
         guard controller?.usesArea == true else { controller?.clicked(point, display: display); return }
         proposedRect = controller?.proposedArea(at: point, display: display)
         areaInteractionActive = true
@@ -1388,7 +1439,7 @@ private final class SelectionOverlayView: NSView {
             originalRect = nil
         }
         if controller?.capturesText == true { controller?.clearTextPreviews() }
-        controller?.hideToolbarForDrag()
+        controller?.hideSelectionAccessoriesForDrag()
         proposedRect = nil
         updateDrag(to: global(event))
     }
@@ -1396,7 +1447,6 @@ private final class SelectionOverlayView: NSView {
     override func mouseUp(with event: NSEvent) {
         if controller?.editor.isDrawing == true { controller?.editor.end(at: global(event)); return }
         guard areaInteractionActive else { return }
-        defer { controller?.revealToolbarAfterDrag() }
         // The release event can contain a newer pointer location than the final
         // drag event. Commit it synchronously before Return/capture can observe it.
         let point = global(event)

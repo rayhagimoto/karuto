@@ -74,6 +74,25 @@ struct UIAreaInteractionTests {
         #expect(fixture.cancellations == 1)
     }
 
+    @Test(arguments: [CaptureRegion.window, .fullscreen])
+    func escapeClearsClickedTargetBeforeClosingOverlay(region: CaptureRegion) throws {
+        let window = CaptureWindow(id: 8, title: "Window", applicationName: "Test",
+                                   frame: CGRect(x: -950, y: 240, width: 400, height: 300))
+        let fixture = Fixture(mode: region, windows: [window])
+        defer { fixture.controller.dismiss() }
+        let keymap = try cancelKeymap()
+        fixture.controller.keymap = keymap
+        defer { keymap.shutdown() }
+        fixture.send(.leftMouseDown, at: CGPoint(x: 110, y: 150))
+
+        #expect(try fixture.controller.handleKeyEvent(cancelEvent(fixture.window)))
+        #expect(fixture.cancellations == 0)
+        fixture.controller.handleShortcut(.confirmCapture)
+        #expect(fixture.captures.isEmpty)
+        #expect(try fixture.controller.handleKeyEvent(cancelEvent(fixture.window)))
+        #expect(fixture.cancellations == 1)
+    }
+
     @Test func emptyOverlayClosesAndCancelBindingRemainsConfigurable() throws {
         let fixture = Fixture()
         let keymap = try cancelKeymap(binding: ShortcutBinding(keyCode: 7, modifiers: [.control]))
@@ -168,27 +187,45 @@ struct UIAreaInteractionTests {
         #expect(fixture.captures.isEmpty)
     }
 
-    @Test func toolbarHidesDuringDragAndWaitsAfterRelease() async throws {
+    @Test func toolbarStaysVisibleThroughSelectionAndEscape() throws {
         _ = NSApplication.shared
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         let fixture = Fixture(showsToolbar: true)
         defer { fixture.controller.dismiss() }
         fixture.controller.instantCapture = false
+        let keymap = try cancelKeymap()
+        fixture.controller.keymap = keymap
+        defer { keymap.shutdown() }
         let toolbar = try #require(NSApp.windows.first {
             $0.contentView is CaptureToolbarView && !existing.contains(ObjectIdentifier($0))
         })
+        let overlay = try #require(NSApp.windows.first {
+            !existing.contains(ObjectIdentifier($0)) && $0.contentView?.subviews.contains {
+                $0.accessibilityLabel() == "Capture selection on Offscreen test"
+            } == true
+        })
+        overlay.orderFrontRegardless()
+        toolbar.orderFrontRegardless()
         fixture.send(.leftMouseDown, at: CGPoint(x: 100, y: 100))
         fixture.send(.leftMouseDragged, at: CGPoint(x: 400, y: 300))
-        #expect(toolbar.alphaValue == 0)
-        #expect(toolbar.ignoresMouseEvents)
+        #expect(toolbar.alphaValue == 1)
         fixture.send(.leftMouseUp, at: CGPoint(x: 450, y: 350))
-        #expect(toolbar.ignoresMouseEvents)
-        let deadline = ContinuousClock.now + .seconds(4)
-        while toolbar.ignoresMouseEvents && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        #expect(toolbar.isVisible && overlay.isVisible)
         #expect(!toolbar.ignoresMouseEvents)
+        #expect(toolbar.level.rawValue > overlay.level.rawValue)
+        let palette = try #require(NSApp.windows.first(where: fixture.controller.editor.isPaletteWindow))
+        #expect(palette.isVisible && palette.level.rawValue > overlay.level.rawValue)
+        #expect(palette.level.rawValue < NSWindow.Level.popUpMenu.rawValue)
+
+        #expect(try fixture.controller.handleKeyEvent(cancelEvent(overlay)))
+        #expect(toolbar.isVisible && overlay.isVisible)
+        #expect(!palette.isVisible)
+        #expect(fixture.cancellations == 0)
+        fixture.controller.handleShortcut(.confirmCapture)
         #expect(fixture.captures.isEmpty)
+        #expect(try fixture.controller.handleKeyEvent(cancelEvent(overlay)))
+        #expect(fixture.cancellations == 1)
+        #expect(!toolbar.isVisible && !overlay.isVisible)
     }
 
     @Test func resettingModeCancelsGestureBeforeRelease() {
@@ -198,6 +235,151 @@ struct UIAreaInteractionTests {
         fixture.controller.setRegion(.area)
         fixture.send(.leftMouseUp, at: CGPoint(x: 450, y: 350))
         #expect(fixture.captures.isEmpty)
+    }
+
+    @Test(arguments: [CaptureMode.snapshot, .screenRecording])
+    func switchingCaptureModesKeepsTheSelectedArea(destination: CaptureMode) {
+        let fixture = Fixture()
+        defer { fixture.controller.dismiss() }
+        fixture.controller.setMode(destination)
+        fixture.controller.setRegion(.window)
+        fixture.controller.instantCapture = true
+        fixture.controller.setMode(destination == .snapshot ? .screenRecording : .snapshot)
+        fixture.controller.instantCapture = false
+        fixture.send(.leftMouseDown, at: CGPoint(x: 100, y: 100))
+        fixture.send(.leftMouseUp, at: CGPoint(x: 400, y: 300))
+
+        fixture.controller.setMode(destination)
+        #expect(fixture.controller.selectedRegion == .area)
+        #expect(fixture.captures.isEmpty)
+        fixture.controller.handleShortcut(.confirmCapture)
+        #expect(fixture.captures.first?.1 == .area(displayID: 41, rect: CGRect(x: -900, y: 300, width: 300, height: 200)))
+    }
+
+    @Test func backtickSwitchesModesAndTabOnlyTogglesTheToolbar() throws {
+        _ = NSApplication.shared
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let fixture = Fixture(showsToolbar: true)
+        defer { fixture.controller.dismiss() }
+        fixture.controller.instantCapture = false
+        let keymap = try cancelKeymap()
+        fixture.controller.keymap = keymap
+        defer { keymap.shutdown() }
+        let toolbar = try #require(NSApp.windows.first {
+            $0.contentView is CaptureToolbarView && !existing.contains(ObjectIdentifier($0))
+        })
+        let overlay = try #require(NSApp.windows.first {
+            !existing.contains(ObjectIdentifier($0)) && $0.contentView?.subviews.contains {
+                $0.accessibilityLabel() == "Capture selection on Offscreen test"
+            } == true
+        })
+        overlay.orderFrontRegardless()
+        toolbar.orderFrontRegardless()
+
+        func keyEvent(_ code: UInt16, _ characters: String, in window: NSWindow) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+        }
+        func press(_ code: UInt16, _ characters: String) throws -> Bool {
+            fixture.controller.handleKeyEvent(try keyEvent(code, characters, in: toolbar.isVisible ? toolbar : overlay))
+        }
+
+        #expect(try press(125, ""))
+        #expect((toolbar.firstResponder as? NSButton)?.accessibilityLabel() == "Snapshot")
+        #expect(try press(125, ""))
+        #expect((toolbar.firstResponder as? NSButton)?.accessibilityLabel() == "Area")
+        #expect(try press(126, ""))
+        #expect((toolbar.firstResponder as? NSButton)?.accessibilityLabel() == "Snapshot")
+        try keymap.update(action: .nextToolbarGroup, binding: ShortcutBinding(keyCode: 35, modifiers: []))
+        #expect(try !press(125, ""))
+        #expect(try press(35, "p"))
+        #expect((toolbar.firstResponder as? NSButton)?.accessibilityLabel() == "Area")
+
+        fixture.send(.leftMouseDown, at: CGPoint(x: 100, y: 100))
+        fixture.send(.leftMouseUp, at: CGPoint(x: 400, y: 300))
+        #expect(try press(50, "`"))
+        #expect(fixture.controller.mode == .screenRecording)
+        #expect(try press(50, "`"))
+        #expect(fixture.controller.mode == .snapshot)
+        fixture.controller.allowsRecording = false
+        #expect(try !press(50, "`"))
+        #expect(fixture.controller.mode == .snapshot)
+        let palette = try #require(NSApp.windows.first(where: fixture.controller.editor.isPaletteWindow))
+        #expect(palette.isVisible)
+
+        fixture.controller.editor.select(.arrow)
+        #expect(!toolbar.isVisible)
+        NSApp.sendEvent(try keyEvent(48, "\t", in: overlay))
+        #expect(toolbar.isVisible && palette.isVisible)
+        fixture.controller.editor.select(.select)
+
+        toolbar.makeKey()
+        #expect(try press(48, "\t"))
+        #expect(!toolbar.isVisible)
+        #expect(overlay.isVisible && overlay.isKeyWindow && overlay.contentView?.isHidden == false)
+        #expect(palette.isVisible)
+        fixture.send(.leftMouseDown, at: CGPoint(x: 200, y: 180))
+        fixture.send(.leftMouseDragged, at: CGPoint(x: 225, y: 200))
+        fixture.send(.leftMouseUp, at: CGPoint(x: 225, y: 200))
+        #expect(!toolbar.isVisible && palette.isVisible)
+        NSApp.sendEvent(try keyEvent(48, "\t", in: overlay))
+        #expect(toolbar.isVisible && palette.isVisible)
+
+        #expect(try press(48, "\t"))
+        #expect(try press(36, "\r"))
+        #expect(fixture.captures.first?.1 == .area(displayID: 41, rect: CGRect(x: -875, y: 320, width: 300, height: 200)))
+    }
+
+    @Test func switchingToScrollingKeepsTheSelectedArea() {
+        let fixture = Fixture()
+        defer { fixture.controller.dismiss() }
+        fixture.controller.instantCapture = false
+        fixture.send(.leftMouseDown, at: CGPoint(x: 100, y: 100))
+        fixture.send(.leftMouseUp, at: CGPoint(x: 400, y: 300))
+
+        fixture.controller.setRegion(.scrolling)
+        #expect(fixture.captures.isEmpty)
+        fixture.controller.handleShortcut(.confirmCapture)
+        #expect(fixture.captures.first?.0 == .scrolling)
+        #expect(fixture.captures.first?.1 == .area(displayID: 41, rect: CGRect(x: -900, y: 300, width: 300, height: 200)))
+    }
+
+    @Test func switchingWindowSelectionToScrollingClipsTheWindowToTheDisplay() {
+        let window = CaptureWindow(id: 8, title: "Pane", applicationName: "Browser",
+                                   frame: CGRect(x: -1120, y: 300, width: 500, height: 300))
+        let fixture = Fixture(mode: .window, windows: [window])
+        defer { fixture.controller.dismiss() }
+        fixture.send(.leftMouseDown, at: CGPoint(x: 110, y: 150))
+
+        fixture.controller.setRegion(.scrolling)
+        fixture.controller.handleShortcut(.confirmCapture)
+        #expect(fixture.captures.first?.0 == .scrolling)
+        #expect(fixture.captures.first?.1 == .area(displayID: 41, rect: CGRect(x: -1000, y: 300, width: 380, height: 300)))
+    }
+
+    @Test func replacingSelectionSourceKeepsPanelsAndArea() throws {
+        _ = NSApplication.shared
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let fixture = Fixture(showsToolbar: true)
+        defer { fixture.controller.dismiss() }
+        fixture.controller.instantCapture = false
+        let toolbar = try #require(NSApp.windows.first {
+            $0.contentView is CaptureToolbarView && !existing.contains(ObjectIdentifier($0))
+        })
+        toolbar.orderFrontRegardless()
+        fixture.send(.leftMouseDown, at: CGPoint(x: 100, y: 100))
+        fixture.send(.leftMouseUp, at: CGPoint(x: 400, y: 300))
+        let display = CaptureDisplay(id: 41, name: "Test", frame: fixture.window.frame, scale: 2)
+        let image = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+        fixture.controller.handleShortcut(.toggleFreezeDisplay)
+        fixture.controller.updateSelectionSource(catalog: CaptureCatalog(displays: [display], windows: []), frozenFrames: [41: image])
+
+        #expect(toolbar.isVisible)
+        #expect(fixture.view.layer?.contents != nil)
+        fixture.controller.handleShortcut(.confirmCapture)
+        #expect(fixture.captures.first?.1 == .area(displayID: 41, rect: CGRect(x: -900, y: 300, width: 300, height: 200)))
     }
 
     @Test(arguments: [CaptureMode.snapshot, .screenRecording])
@@ -289,20 +471,18 @@ struct UIAreaInteractionTests {
         #expect(editor.marks.isEmpty)
     }
 
-    @Test func previousRegionButtonRestoresAnAreaFromFullscreen() throws {
+    @Test func previousRegionShortcutRestoresAnAreaFromFullscreen() throws {
         let fixture = Fixture(showsToolbar: true)
         defer { fixture.controller.dismiss() }
-        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
-        let buttons = NSApp.windows.compactMap(\.contentView).filter { $0 is CaptureToolbarView }
-            .flatMap(descendants).compactMap { $0 as? CaptureToolbarButton }
-        let recall = try #require(buttons.first { $0.accessibilityLabel() == "Select Last Capture Region" })
-        #expect(!recall.isEnabled)
+        #expect(!fixture.controller.handleShortcut(.selectLastArea))
         let target = CaptureTarget.area(displayID: 41, rect: CGRect(x: -880, y: 330, width: 320, height: 220))
         fixture.controller.previousArea = { (target, fixture.window.frame) }
         fixture.controller.setRegion(.fullscreen)
-        #expect(recall.isEnabled)
-        recall.performClick(nil)
+        #expect(fixture.controller.handleShortcut(.selectLastArea))
         #expect(fixture.controller.selectedRegion == .area)
+        let menu = fixture.controller.makeOptionsMenu()
+        let recall = try #require(menu.item(withTitle: "Select Last Capture Region"))
+        #expect(recall.isEnabled)
         #expect(fixture.captures.isEmpty)
         #expect(fixture.controller.handleShortcut(.confirmCapture))
         #expect(fixture.captures.first?.1 == target)
@@ -356,6 +536,7 @@ struct UIAreaInteractionTests {
         fixture.controller.ocrEnabled = false
         fixture.controller.editor.select(.text)
         fixture.send(.leftMouseDown, at: CGPoint(x: 160, y: 140))
+        fixture.send(.leftMouseUp, at: CGPoint(x: 160, y: 140))
         #expect(!fixture.controller.handleKeyEvent(original))
         fixture.controller.editor.cancelDraft()
         fixture.controller.editor.select(.arrow)
@@ -398,7 +579,7 @@ struct UIAreaInteractionTests {
         fixture.send(.leftMouseUp, at: CGPoint(x: 120, y: 140))
         let responder = try annotationTextView()
         responder.insertText("Release notes", replacementRange: NSRange(location: 0, length: 0))
-        responder.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(try fixture.controller.handleKeyEvent(annotationKey(36, "\r", in: responder)))
         #expect(fixture.controller.editor.marks.first?.label == "Release notes")
         #expect(!fixture.controller.editor.isTyping)
         try #require(tools.first { $0.accessibilityLabel() == "Adjust selection" }).performClick(nil)
@@ -410,6 +591,14 @@ struct UIAreaInteractionTests {
     private func annotationTextView() throws -> NSTextView {
         let window = try #require(NSApp.windows.first { $0.isVisible && $0.accessibilityLabel() == "Edit annotation text" })
         return try #require((window.contentView as? NSScrollView)?.documentView as? NSTextView)
+    }
+
+    private func annotationKey(_ code: UInt16, _ text: String, in view: NSTextView,
+                               modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        let window = try #require(view.window)
+        return try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+            charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
     }
 
     @Test(arguments: [false, true])
@@ -474,7 +663,7 @@ struct UIAreaInteractionTests {
         fixture.send(.leftMouseUp, at: CGPoint(x: 95, y: 365))
         let input = try annotationTextView()
         input.insertText("First caption", replacementRange: input.selectedRange())
-        input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(try fixture.controller.handleKeyEvent(annotationKey(36, "\r", in: input)))
         let original = try #require(editor.marks.first)
         func screenPoint(_ box: CGRect) -> CGPoint { CGPoint(x: origin.x + box.midX, y: origin.y + box.midY) }
         let start = screenPoint(original.rect)
@@ -496,9 +685,10 @@ struct UIAreaInteractionTests {
 
         let another = CGPoint(x: 115, y: 145)
         fixture.send(.leftMouseDown, at: another)
+        fixture.send(.leftMouseUp, at: another)
         let nextInput = try annotationTextView()
         nextInput.insertText("Second", replacementRange: nextInput.selectedRange())
-        nextInput.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(try fixture.controller.handleKeyEvent(annotationKey(36, "\r", in: nextInput)))
         #expect(editor.marks.map(\.label) == ["First caption", "Second"])
         let center = screenPoint(resized.rect)
         fixture.send(.leftMouseDown, at: center)
@@ -508,12 +698,12 @@ struct UIAreaInteractionTests {
         let reopened = try annotationTextView()
         #expect(reopened.string == "First caption")
         reopened.insertText("Edited", replacementRange: NSRange(location: 0, length: reopened.string.utf16.count))
-        reopened.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        #expect(try fixture.controller.handleKeyEvent(annotationKey(53, "\u{1b}", in: reopened)))
         #expect(editor.marks.map(\.label) == ["Edited", "Second"])
         fixture.send(.leftMouseDown, at: center, clickCount: 2)
         let edited = try annotationTextView()
         edited.insertText("Final", replacementRange: NSRange(location: 0, length: edited.string.utf16.count))
-        edited.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(try fixture.controller.handleKeyEvent(annotationKey(36, "\r", in: edited)))
         #expect(editor.marks.map(\.label) == ["Final", "Second"])
         editor.undo()
         #expect(editor.marks[0].label == "Edited")
@@ -528,6 +718,133 @@ struct UIAreaInteractionTests {
         #expect(editor.marks == [moved])
     }
 
+    @Test func drawingATextBoxEntersRegularTextAndHandlesStandardShortcuts() throws {
+        let fixture = Fixture()
+        defer { fixture.controller.dismiss() }
+        fixture.controller.instantCapture = false
+        fixture.send(.leftMouseDown, at: CGPoint(x: 40, y: 60))
+        fixture.send(.leftMouseUp, at: CGPoint(x: 590, y: 500))
+        let editor = fixture.controller.editor
+        editor.select(.text)
+        fixture.send(.leftMouseDown, at: CGPoint(x: 350, y: 390))
+        fixture.send(.leftMouseDragged, at: CGPoint(x: 170, y: 270))
+        #expect(editor.isDrawing && !editor.isTyping && editor.marks.isEmpty)
+        fixture.send(.leftMouseUp, at: CGPoint(x: 150, y: 260))
+
+        let body = try annotationTextView()
+        let input = try #require(body.window)
+        let initialFont = try #require(body.typingAttributes[.font] as? NSFont)
+        #expect(!initialFont.fontDescriptor.symbolicTraits.contains(.bold))
+        #expect(input.frame.size == CGSize(width: 200, height: 130))
+        #expect(input.level.rawValue < NSWindow.Level.popUpMenu.rawValue)
+        let formatting = try #require(NSApp.windows.first { $0.isVisible && $0.accessibilityLabel() == "Text formatting" })
+        #expect(formatting.level.rawValue < NSWindow.Level.popUpMenu.rawValue)
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let formattingView = try #require(formatting.contentView)
+        let alignment = try #require(descendants(formattingView).compactMap { $0 as? NSSegmentedControl }.first)
+        #expect((0..<alignment.segmentCount).map { alignment.toolTip(forSegment: $0) }
+                == ["Align left · ⇧⌘L", "Align center · ⇧⌘E", "Align right · ⇧⌘R"])
+
+        let undo = try #require(body.undoManager)
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        body.insertText("Caption", replacementRange: body.selectedRange())
+        undo.endUndoGrouping()
+        func press(_ code: UInt16, _ key: String, modifiers: NSEvent.ModifierFlags = .command) throws {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                timestamp: 0, windowNumber: input.windowNumber, context: nil, characters: key,
+                charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+            #expect(fixture.controller.handleKeyEvent(event))
+        }
+        try press(0, "a")
+        #expect(body.selectedRange() == NSRange(location: 0, length: 7))
+        undo.beginUndoGrouping()
+        try press(11, "b")
+        undo.endUndoGrouping()
+        try press(6, "z")
+        #expect((body.typingAttributes[.font] as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) == false)
+        try press(6, "z", modifiers: [.command, .shift])
+        #expect((body.typingAttributes[.font] as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) == true)
+        undo.beginUndoGrouping()
+        try press(34, "i")
+        try press(32, "u")
+        undo.endUndoGrouping()
+
+        undo.beginUndoGrouping()
+        try press(14, "E", modifiers: [.command, .shift])
+        undo.endUndoGrouping()
+        #expect(alignment.selectedSegment == AnnotationTextStyle.Alignment.center.rawValue)
+        #expect((body.typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.alignment == .center)
+        try press(6, "z")
+        #expect(alignment.selectedSegment == AnnotationTextStyle.Alignment.left.rawValue)
+        try press(6, "z", modifiers: [.command, .shift])
+        #expect(alignment.selectedSegment == AnnotationTextStyle.Alignment.center.rawValue)
+
+        undo.beginUndoGrouping()
+        try press(15, "R", modifiers: [.command, .shift])
+        #expect(alignment.selectedSegment == AnnotationTextStyle.Alignment.right.rawValue)
+        try press(37, "L", modifiers: [.command, .shift])
+        #expect(alignment.selectedSegment == AnnotationTextStyle.Alignment.left.rawValue)
+        try press(15, "R", modifiers: [.command, .shift])
+        undo.endUndoGrouping()
+        #expect(body.selectedRange() == NSRange(location: 0, length: 7))
+        #expect(try fixture.controller.handleKeyEvent(annotationKey(36, "\r", in: body)))
+        let mark = try #require(editor.marks.first)
+        #expect(mark.rect == CGRect(x: 110, y: 200, width: 200, height: 130))
+        #expect(mark.label == "Caption")
+        #expect(mark.textStyle.alignment == .right)
+        #expect(mark.textStyle.bold && mark.textStyle.italic && mark.textStyle.underline)
+    }
+
+    @Test func remappedAlignmentUpdatesTooltipAndInterceptsCloseWindow() throws {
+        let fixture = Fixture(showsToolbar: true)
+        defer { fixture.controller.dismiss() }
+        let keymap = try cancelKeymap()
+        fixture.controller.keymap = keymap
+        defer { keymap.shutdown() }
+        fixture.controller.instantCapture = false
+        fixture.send(.leftMouseDown, at: CGPoint(x: 40, y: 60))
+        fixture.send(.leftMouseUp, at: CGPoint(x: 590, y: 500))
+        fixture.controller.editor.select(.text)
+        let point = CGPoint(x: 120, y: 360)
+        fixture.send(.leftMouseDown, at: point)
+        fixture.send(.leftMouseUp, at: point)
+        let body = try annotationTextView()
+        let window = try #require(body.window)
+        let panel = try #require(NSApp.windows.first { $0.isVisible && $0.accessibilityLabel() == "Text formatting" })
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let root = try #require(panel.contentView)
+        let alignment = try #require(descendants(root).compactMap { $0 as? NSSegmentedControl }.first)
+        #expect(try fixture.controller.handleKeyEvent(annotationKey(15, "R", in: body, modifiers: [.command, .shift])))
+        #expect(alignment.selectedSegment == AnnotationTextStyle.Alignment.right.rawValue)
+
+        try keymap.update(action: .alignTextLeft, binding: ShortcutBinding(keyCode: 13, modifiers: .command))
+        fixture.controller.refreshKeymap()
+        #expect(alignment.toolTip(forSegment: 0) == "Align left · ⌘W")
+        #expect(try !fixture.controller.handleKeyEvent(annotationKey(37, "L", in: body, modifiers: [.command, .shift])))
+
+        let previousMenu = NSApp.mainMenu
+        defer { NSApp.mainMenu = previousMenu }
+        let mainMenu = NSMenu()
+        let item = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        let close = menu.addItem(withTitle: "Close", action: #selector(NSWindow.close), keyEquivalent: "w")
+        close.target = window
+        item.submenu = menu
+        mainMenu.addItem(item)
+        NSApp.mainMenu = mainMenu
+        let commandW = try annotationKey(13, "w", in: body, modifiers: .command)
+        #expect(keymap.action(for: commandW, in: .application) == .closePreferences)
+        NSApp.sendEvent(commandW)
+        #expect(window.isVisible && fixture.controller.editor.isTyping)
+        #expect(alignment.selectedSegment == AnnotationTextStyle.Alignment.left.rawValue)
+
+        try keymap.update(action: .alignTextLeft, binding: nil)
+        fixture.controller.refreshKeymap()
+        #expect(alignment.toolTip(forSegment: 0) == "Align left")
+        #expect(!fixture.controller.handleKeyEvent(commandW))
+    }
+
     @Test func textFormattingControlsRoundTripThroughCommitAndReopen() throws {
         let fixture = Fixture()
         defer { fixture.controller.dismiss() }
@@ -538,6 +855,7 @@ struct UIAreaInteractionTests {
         editor.select(.text)
         let point = CGPoint(x: 120, y: 360)
         fixture.send(.leftMouseDown, at: point)
+        fixture.send(.leftMouseUp, at: point)
         let body = try annotationTextView()
         body.insertText("Styled", replacementRange: body.selectedRange())
         let panel = try #require(NSApp.windows.first { $0.isVisible && $0.accessibilityLabel() == "Text formatting" })
@@ -553,7 +871,7 @@ struct UIAreaInteractionTests {
         let sizeInput = try #require(sizeField.currentEditor() as? NSTextView)
         let pointSize = 47.5
         sizeInput.insertText(pointSize.formatted(), replacementRange: NSRange(location: 0, length: sizeInput.string.utf16.count))
-        sizeInput.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(try fixture.controller.handleKeyEvent(annotationKey(36, "\r", in: sizeInput)))
         #expect(slider.doubleValue == pointSize)
         let alignment = try #require(controls.compactMap { $0 as? NSSegmentedControl }.first)
         alignment.selectedSegment = 2
@@ -563,7 +881,7 @@ struct UIAreaInteractionTests {
         }
         try #require(controls.compactMap { $0 as? NSButton }.first { $0.title == "Done" }).performClick(nil)
         let mark = try #require(editor.marks.first)
-        #expect(mark.textStyle == AnnotationTextStyle(size: pointSize, alignment: .right, bold: false, italic: true, underline: true))
+        #expect(mark.textStyle == AnnotationTextStyle(size: pointSize, alignment: .right, bold: true, italic: true, underline: true))
         #expect(!panel.isVisible)
         let inside = CGPoint(x: 40 + mark.rect.midX, y: 60 + mark.rect.midY)
         fixture.send(.leftMouseDown, at: inside, clickCount: 2)
@@ -572,7 +890,7 @@ struct UIAreaInteractionTests {
         let font = try #require(reopened.typingAttributes[.font] as? NSFont)
         #expect(abs(font.pointSize - CGFloat(pointSize)) < 0.001)
         #expect(font.fontDescriptor.symbolicTraits.contains(.italic))
-        #expect(!font.fontDescriptor.symbolicTraits.contains(.bold))
+        #expect(font.fontDescriptor.symbolicTraits.contains(.bold))
         #expect((reopened.typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.alignment == .right)
         #expect(reopened.typingAttributes[.underlineStyle] as? Int == 1)
         reopened.insertText("", replacementRange: NSRange(location: 0, length: reopened.string.utf16.count))
@@ -585,7 +903,7 @@ struct UIAreaInteractionTests {
     @Test func menuTogglesExposeCurrentValuesAndNotifyOnce() {
         let fixture = Fixture()
         var sourceChanges = 0
-        fixture.controller.onSelectionSourceChange = { _ in sourceChanges += 1 }
+        fixture.controller.onSelectionSourceChange = { sourceChanges += 1 }
         let menu = fixture.controller.makeOptionsMenu()
         #expect(menu.items.filter { $0.action != nil }.map(\.title) == ["Instant Capture", "Annotate after selection", "Freeze Display During Capture", "Keyboard Shortcuts…", "Settings…"])
         #expect(menu.item(withTitle: "Instant Capture")?.state == .on)
@@ -607,7 +925,7 @@ struct UIAreaInteractionTests {
         var sourceChanges = 0
         fixture.controller.onOpenKeymap = { openedKeymap += 1 }
         fixture.controller.onOpenPreferences = { openedPreferences += 1 }
-        fixture.controller.onSelectionSourceChange = { _ in sourceChanges += 1 }
+        fixture.controller.onSelectionSourceChange = { sourceChanges += 1 }
         #expect(!fixture.controller.handleShortcut(.preferences))
         #expect(!fixture.controller.handleShortcut(.keymap))
         #expect(fixture.controller.handleShortcut(.toggleInstantCapture))

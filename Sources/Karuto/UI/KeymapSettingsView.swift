@@ -4,13 +4,18 @@ import AppKit
 @MainActor
 final class KeymapSettingsView: NSView {
     private let keymap: KeymapController
+    private let searchField = NSSearchField()
+    private let scroll = NSScrollView()
     private let rows = NSStackView()
+    private let emptyResults = NSStackView()
     private let feedback = NSTextField(wrappingLabelWithString: "Choose Record, then press a shortcut. Clear removes an assignment.")
     private let cancelButton = ClosureButton(title: "Cancel Recording")
     private let restoreButton = ClosureButton(title: "Restore Defaults")
     private var recordButtons: [ShortcutAction: ClosureButton] = [:]
     private var bindingLabels: [ShortcutAction: NSTextField] = [:]
     private var clearButtons: [ShortcutAction: ClosureButton] = [:]
+    private var shortcutRows: [ShortcutAction: NSView] = [:]
+    private var groupHeaders: [ShortcutScope: NSView] = [:]
     private var recordingAction: ShortcutAction?
     private var eventMonitor: Any?
 
@@ -18,7 +23,14 @@ final class KeymapSettingsView: NSView {
         self.keymap = keymap
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let scroll = NSScrollView()
+        searchField.placeholderString = "Search shortcuts"
+        searchField.setAccessibilityLabel("Search keyboard shortcuts")
+        searchField.sendsSearchStringImmediately = true
+        searchField.target = self
+        searchField.action = #selector(searchChanged)
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(searchField)
+
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
@@ -49,10 +61,14 @@ final class KeymapSettingsView: NSView {
                 let header = NSStackView(views: [group])
                 header.edgeInsets = NSEdgeInsets(top: previousGroup == nil ? 4 : 28, left: 16, bottom: 12, right: 16)
                 rows.addArrangedSubview(header)
+                groupHeaders[action.scope] = header
                 previousGroup = action.group
             }
             addRow(for: action)
         }
+        emptyResults.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        emptyResults.addArrangedSubview(captureLabel("No matching shortcuts", size: 13))
+        rows.addArrangedSubview(emptyResults)
         feedback.font = .systemFont(ofSize: 12)
         feedback.textColor = .secondaryLabelColor
         feedback.maximumNumberOfLines = 3
@@ -68,7 +84,10 @@ final class KeymapSettingsView: NSView {
         footer.translatesAutoresizingMaskIntoConstraints = false
         addSubview(footer)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: topAnchor),
+            searchField.topAnchor.constraint(equalTo: topAnchor),
+            searchField.leadingAnchor.constraint(equalTo: leadingAnchor),
+            searchField.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: feedback.topAnchor, constant: -16),
@@ -122,6 +141,7 @@ final class KeymapSettingsView: NSView {
         recordButtons[action] = record
         bindingLabels[action] = binding
         clearButtons[action] = clear
+        shortcutRows[action] = row
     }
 
     func refresh() {
@@ -136,6 +156,49 @@ final class KeymapSettingsView: NSView {
         }
         cancelButton.isHidden = recordingAction == nil
         restoreButton.isEnabled = recordingAction == nil
+        searchField.isEnabled = recordingAction == nil
+        filterShortcuts()
+    }
+
+    @objc private func searchChanged() {
+        filterShortcuts()
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    private func filterShortcuts() {
+        let query = Self.searchTerms(searchField.stringValue)
+        let searchesBinding = query.first.map { ["command", "option", "control", "shift"].contains($0) } ?? false
+        var visibleGroups: Set<ShortcutScope> = []
+        for action in ShortcutAction.allCases {
+            let binding = keymap.configuration.binding(for: action)?.displayString ?? "Unassigned"
+            let keys = Self.searchTerms(binding)
+            let fields = [action.title, action.group, binding].map { Self.searchTerms($0).joined(separator: " ") }
+            let matches = searchesBinding ? query.allSatisfy(keys.contains) : query.allSatisfy { term in
+                fields.contains { field in term.isSubsequence(of: field) }
+            }
+            shortcutRows[action]?.isHidden = !matches
+            if matches { visibleGroups.insert(action.scope) }
+        }
+        for (scope, header) in groupHeaders { header.isHidden = !visibleGroups.contains(scope) }
+        emptyResults.isHidden = !visibleGroups.isEmpty
+    }
+
+    private static func searchTerms(_ value: String) -> [String] {
+        let symbols: [Character: String] = [
+            "⌘": "command", "⌥": "option", "⌃": "control", "⇧": "shift", "↩": "return",
+            "⎋": "escape", "⇥": "tab", "↑": "up", "↓": "down", "←": "left", "→": "right",
+            "⌫": "backspace", "⌦": "delete"
+        ]
+        let aliases = ["cmd": "command", "alt": "option", "opt": "option", "ctrl": "control",
+                       "ctl": "control", "esc": "escape", "enter": "return"]
+        let folded = value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        let expanded = folded.map { (character: Character) -> String in
+            if let symbol = symbols[character] { return " \(symbol) " }
+            return String(character)
+        }.joined()
+        let terms = expanded.split { $0.isWhitespace || "+-–—".contains($0) }
+        return terms.map { aliases[String($0)] ?? String($0) }
     }
 
     private func beginRecording(_ action: ShortcutAction) {
@@ -205,6 +268,15 @@ final class KeymapSettingsView: NSView {
     private func show(_ error: Error) {
         feedback.stringValue = error.localizedDescription
         feedback.textColor = .systemOrange
+    }
+}
+
+private extension String {
+    func isSubsequence(of text: String) -> Bool {
+        var remaining = makeIterator()
+        var next = remaining.next()
+        for character in text where character == next { next = remaining.next() }
+        return next == nil
     }
 }
 

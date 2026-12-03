@@ -11,6 +11,7 @@ final class AreaAnnotationEditor: NSObject {
     var onSelectTool: ((AnnotationTool) -> Void)?
     var presentMenu: ((NSMenu, NSButton) -> Void)?
     var onPaletteResize: (() -> Void)?
+    var keymap: KeymapController? { didSet { textEditor?.keymap = keymap } }
     private(set) var tool = AnnotationTool.select
     private var color = AnnotationColor.red
     private(set) var marks: [AreaAnnotation] = []
@@ -79,7 +80,7 @@ final class AreaAnnotationEditor: NSObject {
         canvas.masksToBounds = true
         boxOutline.masksToBounds = true
         boxOutline.fillColor = nil
-        boxOutline.strokeColor = NSColor.controlAccentColor.cgColor
+        boxOutline.strokeColor = NSColor.gray.cgColor
         handles.fillColor = NSColor.white.cgColor
         handles.strokeColor = boxOutline.strokeColor
         boxOutline.addSublayer(handles)
@@ -211,6 +212,11 @@ final class AreaAnnotationEditor: NSObject {
     func drag(to point: CGPoint) {
         guard let tool = draft?.tool, !isTyping else { return }
         let p = local(point)
+        if tool == .text && replacing == nil {
+            draft?.end = p
+            updateBoxOutline()
+            return
+        }
         if let textDrag {
             let frame = draggedBox(textDrag, to: p)
             if let old = draft?.rect, old != frame {
@@ -249,6 +255,18 @@ final class AreaAnnotationEditor: NSObject {
     func end(at point: CGPoint) {
         guard !isTyping, draft != nil else { return }
         drag(to: point)
+        if var mark = draft, mark.tool == .text, replacing == nil {
+            let drawnBox = mark.rect
+            let dragged = drawnBox.width >= 2 || drawnBox.height >= 2
+            let width = dragged ? max(drawnBox.width, min(24, rect.width))
+                : min(rect.width, max(56, min(200, rect.width - mark.start.x)))
+            let height = max(drawnBox.height, mark.textStyle.fittedHeight(for: "", width: width))
+            let box = CGRect(x: drawnBox.minX, y: drawnBox.maxY - height, width: width, height: height)
+            mark.setTextFrame(SelectionGeometry.moved(box, delta: .zero, within: canvas.bounds))
+            draft = mark
+            openText()
+            return
+        }
         finishGesture()
     }
 
@@ -409,7 +427,7 @@ final class AreaAnnotationEditor: NSObject {
         grip.installContent(paletteTools)
         pinSubview(grip, to: surface.contentView)
         let panel = CapturePanel(contentRect: paletteTools.frame,
-                                 level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 4))
+                                 level: CapturePanel.annotationPaletteLevel)
         panel.contentMinSize = .zero
         panel.contentView = surface
         panel.setAccessibilityLabel("Area annotation tools")
@@ -528,13 +546,8 @@ final class AreaAnnotationEditor: NSObject {
                 updateBoxOutline()
             }
         } else {
-            let width = min(rect.width, max(56, min(200, rect.width - point.x)))
-            let height = min(rect.height, textStyle.fittedHeight(for: "", width: width))
-            let box = CGRect(x: point.x, y: point.y - height, width: width, height: height)
-            var mark = AreaAnnotation(tool: .text, color: color, start: point, end: point, textStyle: textStyle)
-            mark.setTextFrame(SelectionGeometry.moved(box, delta: .zero, within: canvas.bounds))
-            draft = mark
-            openText()
+            draft = AreaAnnotation(tool: .text, color: color, start: point, end: point, textStyle: textStyle)
+            updateBoxOutline()
         }
     }
 
@@ -555,7 +568,7 @@ final class AreaAnnotationEditor: NSObject {
 
     private func updateBoxOutline() {
         let box = draft?.tool == .text ? draft?.rect : selectedText.map { marks[$0].rect }
-        guard tool == .text, let box, let root = canvas.superlayer else {
+        guard tool == .text, let box, box.width > 1, box.height > 1, let root = canvas.superlayer else {
             boxOutline.removeFromSuperlayer()
             return
         }
@@ -566,7 +579,7 @@ final class AreaAnnotationEditor: NSObject {
         boxOutline.isHidden = false
         boxOutline.path = CGPath(rect: box.insetBy(dx: 0.5, dy: 0.5), transform: nil)
         let path = CGMutablePath()
-        if !isTyping {
+        if !isTyping, replacing != nil || draft == nil {
             for p in SelectionOverlayRenderer.handlePoints(in: box) {
                 path.addRect(CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6))
             }
@@ -577,7 +590,7 @@ final class AreaAnnotationEditor: NSObject {
 
     private func openText() {
         guard let draft else { return }
-        let editor = AnnotationTextEditor(mark: draft)
+        let editor = AnnotationTextEditor(mark: draft, keymap: keymap)
         textEditor = editor
         editor.onChange = { [weak self] in self?.readText() }
         editor.onCommit = { [weak self] in self?.finishText() }
@@ -611,11 +624,7 @@ final class AreaAnnotationEditor: NSObject {
     }
 
     func handleTextKeyEvent(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, event.charactersIgnoringModifiers == "\u{1b}",
-              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-              (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
-        finishText()
-        return true
+        textEditor?.handleKeyEvent(event) ?? false
     }
 
     func finishText() {

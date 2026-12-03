@@ -5,6 +5,40 @@ import VisionKit
 
 @MainActor
 struct TextCaptureTests {
+    @Test func recognizedTextCopyUsesItsOwnRemappedShortcut() throws {
+        _ = NSApplication.shared
+        let suite = "KarutoTests.RecognizedText." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keymap = KeymapController(settings: AppSettings(defaults: defaults))
+        defer { keymap.shutdown() }
+        let ui = CaptureUIController()
+        ui.keymap = keymap
+        defer { ui.dismiss() }
+        let display = CaptureDisplay(id: 78, name: "OCR shortcut", frame: CGRect(x: 30, y: 40, width: 640, height: 360), scale: 1)
+        ui.samplePreview = { _ in throw CancellationError() }
+        var copyAttempts = 0
+        ui.copyRecognizedText = { _ in copyAttempts += 1; return false }
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        ui.present(catalog: CaptureCatalog(displays: [display], windows: []))
+        ui.ocrEnabled = true
+        let toolbar = try #require(NSApp.windows.first {
+            $0.contentView is CaptureToolbarView && !existing.contains(ObjectIdentifier($0))
+        })
+        func key(_ modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                timestamp: 0, windowNumber: toolbar.windowNumber, context: nil, characters: "c",
+                charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8))
+        }
+        try keymap.update(action: .copyRecognizedTextSelection, binding: ShortcutBinding(keyCode: 8, modifiers: .option))
+        #expect(try !ui.handleKeyEvent(key(.command)))
+        #expect(try ui.handleKeyEvent(key(.option)))
+        #expect(copyAttempts == 1)
+        try keymap.update(action: .copyRecognizedTextSelection, binding: nil)
+        #expect(try !ui.handleKeyEvent(key(.option)))
+        #expect(copyAttempts == 1)
+    }
+
     @Test func doubleClickCopiesOnlyTheWordInTheExistingOverlay() async throws {
         guard ImageAnalyzer.isSupported else { return }
         let ui = CaptureUIController()

@@ -4,6 +4,13 @@ import AppKit
 /// outside the box and lets the insertion point survive formatting changes.
 @MainActor
 final class AnnotationTextEditor: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
+    private static let alignmentShortcuts: [(value: AnnotationTextStyle.Alignment, name: String, action: ShortcutAction)] = [
+        (.left, "left", .alignTextLeft), (.center, "center", .alignTextCenter), (.right, "right", .alignTextRight)
+    ]
+    private static let styleShortcuts: [(name: String, action: ShortcutAction, property: WritableKeyPath<AnnotationTextStyle, Bool>)] = [
+        ("Bold", .boldText, \.bold), ("Italic", .italicText, \.italic), ("Underline", .underlineText, \.underline)
+    ]
+
     let input: CapturePanel
     let formatting: CapturePanel
     let textView = NSTextView()
@@ -13,17 +20,19 @@ final class AnnotationTextEditor: NSObject, NSTextViewDelegate, NSTextFieldDeleg
     private var styleButtons: [CaptureActionButton] = []
     private(set) var style: AnnotationTextStyle
     private let color: AnnotationColor
+    var keymap: KeymapController? { didSet { updateShortcutHints() } }
+    private var shortcuts: KeymapConfiguration { keymap?.configuration ?? KeymapConfiguration() }
     let initialBox: CGRect
     var onChange: (() -> Void)?
     var onCommit: (() -> Void)?
 
-    init(mark: AreaAnnotation) {
+    init(mark: AreaAnnotation, keymap: KeymapController?) {
         style = mark.textStyle
         color = mark.color
         initialBox = mark.rect
-        let level = NSWindow.Level.statusBar.rawValue
-        input = CapturePanel(contentRect: mark.rect, level: .init(rawValue: level + 5))
-        formatting = CapturePanel(contentRect: CGRect(x: 0, y: 0, width: 316, height: 78), level: .init(rawValue: level + 6))
+        self.keymap = keymap
+        input = CapturePanel(contentRect: mark.rect, level: CapturePanel.annotationInputLevel)
+        formatting = CapturePanel(contentRect: CGRect(x: 0, y: 0, width: 316, height: 78), level: CapturePanel.annotationFormattingLevel)
         super.init()
         formatting.becomesKeyOnlyIfNeeded = true
         input.contentMinSize = .zero
@@ -31,6 +40,7 @@ final class AnnotationTextEditor: NSObject, NSTextViewDelegate, NSTextFieldDeleg
         input.backgroundColor = NSColor.black.withAlphaComponent(0.01)
         input.setAccessibilityLabel("Edit annotation text")
         textView.drawsBackground = false
+        textView.selectedTextAttributes[.backgroundColor] = NSColor.gray.withAlphaComponent(0.45)
         textView.isRichText = false
         textView.allowsUndo = true
         textView.isHorizontallyResizable = false
@@ -59,6 +69,7 @@ final class AnnotationTextEditor: NSObject, NSTextViewDelegate, NSTextFieldDeleg
         slider.minValue = AnnotationTextStyle.sizes.lowerBound
         slider.maxValue = AnnotationTextStyle.sizes.upperBound
         slider.isContinuous = true
+        slider.trackFillColor = .secondaryLabelColor
         slider.target = self
         slider.action = #selector(slideSize)
         slider.setAccessibilityLabel("Font size slider")
@@ -74,25 +85,25 @@ final class AnnotationTextEditor: NSObject, NSTextViewDelegate, NSTextFieldDeleg
 
         let choices = NSStackView()
         choices.spacing = 4
-        alignment.segmentCount = 3
+        alignment.segmentCount = Self.alignmentShortcuts.count
         alignment.trackingMode = .selectOne
+        alignment.selectedSegmentBezelColor = NSColor(white: 0.4, alpha: 1)
         alignment.setAccessibilityLabel("Text alignment")
-        for (index, name) in ["Left", "Center", "Right"].enumerated() {
-            alignment.setImage(NSImage(systemSymbolName: "text.align" + name.lowercased(), accessibilityDescription: "Align " + name.lowercased()), forSegment: index)
+        for (value, name, _) in Self.alignmentShortcuts {
+            let index = value.rawValue
+            let label = "Align \(name)"
+            alignment.setImage(NSImage(systemSymbolName: "text.align" + name, accessibilityDescription: label), forSegment: index)
             alignment.setWidth(28, forSegment: index)
-            alignment.setToolTip("Align " + name.lowercased(), forSegment: index)
         }
         alignment.target = self
         alignment.action = #selector(changeAlignment)
         choices.addArrangedSubview(alignment)
-        for (name, property) in [("Bold", \AnnotationTextStyle.bold), ("Italic", \.italic), ("Underline", \.underline)] {
+        for (name, _, property) in Self.styleShortcuts {
             let button = CaptureActionButton(title: "", symbol: name.lowercased()) { [weak self] in
                 guard let self else { return }
-                style[keyPath: property].toggle()
-                updateFormat()
+                toggleStyle(property)
                 focusText()
             }
-            button.toolTip = name
             button.setAccessibilityLabel(name)
             choices.addArrangedSubview(button)
             styleButtons.append(button)
@@ -105,7 +116,20 @@ final class AnnotationTextEditor: NSObject, NSTextViewDelegate, NSTextFieldDeleg
         choices.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
         formatting.contentView = surface
         formatting.setAccessibilityLabel("Text formatting")
+        updateShortcutHints()
         updateFormat()
+    }
+
+    private func updateShortcutHints() {
+        func hint(_ label: String, for action: ShortcutAction) -> String {
+            shortcuts.binding(for: action).map { "\(label) · \($0.displayString)" } ?? label
+        }
+        for (value, name, action) in Self.alignmentShortcuts {
+            alignment.setToolTip(hint("Align \(name)", for: action), forSegment: value.rawValue)
+        }
+        for (button, shortcut) in zip(styleButtons, Self.styleShortcuts) {
+            button.toolTip = hint(shortcut.name, for: shortcut.action)
+        }
     }
 
     func position(box: CGRect, screen: CGRect, palette: CGRect?) {
@@ -127,6 +151,7 @@ final class AnnotationTextEditor: NSObject, NSTextViewDelegate, NSTextFieldDeleg
     func close() {
         onChange = nil
         onCommit = nil
+        textView.undoManager?.removeAllActions(withTarget: self)
         sizeField.delegate = nil
         textView.delegate = nil
         formatting.orderOut(nil)
@@ -140,14 +165,72 @@ final class AnnotationTextEditor: NSObject, NSTextViewDelegate, NSTextFieldDeleg
 
     @objc private func changeAlignment() {
         guard let value = AnnotationTextStyle.Alignment(rawValue: alignment.selectedSegment) else { return }
-        style.alignment = value
-        updateFormat()
+        setAlignment(value)
         focusText()
+    }
+
+    private func setAlignment(_ value: AnnotationTextStyle.Alignment) {
+        guard style.alignment != value else { return }
+        var updated = style
+        updated.alignment = value
+        applyStyle(updated)
     }
 
     private func focusText() {
         input.makeKeyAndOrderFront(nil)
         input.makeFirstResponder(textView)
+    }
+
+    func handleKeyEvent(_ event: NSEvent) -> Bool {
+        guard keymap?.isRecordingShortcut != true, let window = event.window, window === input || window === formatting,
+              let binding = ShortcutBinding(event: event), let action = shortcuts.action(for: binding, in: .textEditing) else { return false }
+        let responder = window.firstResponder as? NSTextView
+        guard responder?.hasMarkedText() != true else { return false }
+        if action == .finishText || (action == .confirmText && window === input) {
+            onCommit?()
+            return true
+        }
+        if action == .confirmText && window === formatting {
+            acceptSizeEntry()
+            focusText()
+            return true
+        }
+        guard let responder else { return false }
+        if responder === textView, let shortcut = Self.alignmentShortcuts.first(where: { $0.action == action }) {
+            setAlignment(shortcut.value)
+            return true
+        }
+        if responder === textView, let shortcut = Self.styleShortcuts.first(where: { $0.action == action }) {
+            toggleStyle(shortcut.property)
+            return true
+        }
+        switch action {
+        case .selectAllText: responder.selectAll(nil)
+        case .copyText: responder.copy(nil)
+        case .cutText: responder.cut(nil)
+        case .pasteText: responder.paste(nil)
+        case .undoText: responder.undoManager?.undo()
+        case .redoText: responder.undoManager?.redo()
+        case .insertTextLineBreak where responder === textView:
+            responder.insertText("\n", replacementRange: responder.selectedRange())
+        default: return false
+        }
+        return true
+    }
+
+    private func toggleStyle(_ property: WritableKeyPath<AnnotationTextStyle, Bool>) {
+        var updated = style
+        updated[keyPath: property].toggle()
+        applyStyle(updated)
+    }
+
+    private func applyStyle(_ updated: AnnotationTextStyle) {
+        let previous = style
+        textView.undoManager?.registerUndo(withTarget: self) { editor in
+            MainActor.assumeIsolated { editor.applyStyle(previous) }
+        }
+        style = updated
+        updateFormat()
     }
 
     private var enteredSize: Double? {
@@ -172,31 +255,7 @@ final class AnnotationTextEditor: NSObject, NSTextViewDelegate, NSTextFieldDeleg
 
     func controlTextDidEndEditing(_ obj: Notification) { acceptSizeEntry() }
 
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        guard !textView.hasMarkedText() else { return false }
-        if selector == #selector(NSResponder.insertNewline(_:)) {
-            acceptSizeEntry()
-            focusText()
-            return true
-        }
-        if selector == #selector(NSResponder.cancelOperation(_:)) { onCommit?(); return true }
-        return false
-    }
-
     func textDidChange(_ notification: Notification) { onChange?() }
-
-    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        guard !textView.hasMarkedText() else { return false }
-        if selector == #selector(NSResponder.cancelOperation(_:)) { onCommit?(); return true }
-        if selector == #selector(NSResponder.insertNewline(_:)) {
-            if let event = NSApp.currentEvent, event.type == .keyDown,
-               [36, 76].contains(event.keyCode), event.modifierFlags.contains(.shift) {
-                textView.insertText("\n", replacementRange: textView.selectedRange())
-            } else { onCommit?() }
-            return true
-        }
-        return false
-    }
 
     private func updateFormat(syncEntry: Bool = true) {
         let attributes = style.attributes(color: color)

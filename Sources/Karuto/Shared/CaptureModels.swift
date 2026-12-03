@@ -79,6 +79,17 @@ struct RecordingOptions: Sendable {
     var frameRate: RecordingFrameRate = .fps30
 }
 
+enum RecordingAudioSource: CaseIterable, Sendable {
+    case microphone, systemAudio
+
+    var option: WritableKeyPath<RecordingOptions, Bool> {
+        switch self {
+        case .microphone: \.microphone
+        case .systemAudio: \.systemAudio
+        }
+    }
+}
+
 struct RecordingResult: Sendable {
     let url: URL
     let duration: TimeInterval

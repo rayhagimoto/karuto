@@ -75,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshStatusIcon()
             coordinator.onStateChange = { [weak self, weak coordinator] in
                 guard let self, let coordinator else { return }
-                self.stopItem?.isHidden = !(coordinator.phase == .recording || coordinator.phase == .scrolling)
+                self.stopItem?.isHidden = !(coordinator.isRecording || coordinator.phase == .scrolling)
                 self.refreshStatusIcon()
             }
             keymap.onAction = { [weak self] action in self?.dispatch(action) }
@@ -87,8 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let handled = MainActor.assumeIsolated {
                     guard let self, let keymap = self.keymap,
                           !keymap.isRecordingShortcut, NSApp.modalWindow == nil,
-                          self.coordinator?.isCaptureMenuTracking != true,
-                          let action = keymap.action(for: event, in: .application) else { return false }
+                          self.coordinator?.isCaptureMenuTracking != true else { return false }
+                    if self.coordinator?.handleFocusedCaptureKeyEvent(event) == true { return true }
+                    guard let action = keymap.action(for: event, in: .application) else { return false }
                     self.dispatch(action)
                     return true
                 }
@@ -126,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshStatusIcon() {
         guard let button = statusItem?.button else { return }
-        if coordinator?.phase == .recording {
+        if coordinator?.isRecording == true {
             button.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "Karuto recording")
         } else {
             button.image = Self.menuBarImage()
@@ -191,7 +192,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func keymapAction() { coordinator?.showKeymap() }
     @objc private func stopCapture() { coordinator?.stop() }
     @objc private func about() {
-        let alert = NSAlert(); alert.messageText = "Karuto 0.1 Alpha"
+        let alert = NSAlert()
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        alert.messageText = version.map { "Karuto \($0) Alpha" } ?? "Karuto Alpha"
         alert.informativeText = "Native screenshots, screen recording, and scrolling appshots. Files stay on your Mac.\n\nConfigure every app shortcut in Settings → Keyboard Shortcuts."
         alert.runModal()
     }
@@ -206,19 +209,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !isTerminating else { return .terminateLater }
         guard let coordinator else { return .terminateNow }
-        if coordinator.phase == .recording || coordinator.phase == .scrolling {
+        if coordinator.phase == .finalizing { return .terminateCancel }
+        if coordinator.phase != .idle || coordinator.isRecordingBusy {
             isTerminating = true
-            coordinator.stop { [weak self, weak coordinator] in
-                let finished = coordinator?.phase != .scrolling
+            coordinator.finishForTermination { [weak self] finished in
                 if !finished { self?.isTerminating = false }
                 NSApp.reply(toApplicationShouldTerminate: finished)
             }
-            return .terminateLater
-        }
-        if coordinator.phase == .finalizing { return .terminateCancel }
-        if coordinator.phase != .idle {
-            isTerminating = true
-            coordinator.cancel { NSApp.reply(toApplicationShouldTerminate: true) }
             return .terminateLater
         }
         keymap?.shutdown()

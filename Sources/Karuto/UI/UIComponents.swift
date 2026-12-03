@@ -3,6 +3,13 @@ import SwiftUI
 
 @MainActor
 final class CapturePanel: NSPanel {
+    // Keep the five capture layers above ordinary windows and below native menus.
+    static let selectionCanvasLevel = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 5)
+    static let selectionToolbarLevel = NSWindow.Level(rawValue: selectionCanvasLevel.rawValue + 1)
+    static let annotationPaletteLevel = NSWindow.Level(rawValue: selectionToolbarLevel.rawValue + 1)
+    static let annotationInputLevel = NSWindow.Level(rawValue: annotationPaletteLevel.rawValue + 1)
+    static let annotationFormattingLevel = NSWindow.Level(rawValue: annotationInputLevel.rawValue + 1)
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 

@@ -2,7 +2,14 @@ import AppKit
 import Carbon
 
 /// Action IDs are the stable persistence contract; titles and presentation may change.
-enum ShortcutScope: String, Codable, Sendable { case global, application, overlay }
+enum ShortcutScope: String, Codable, Sendable {
+    case global, application, overlay, textEditing, recognizedText, selectionDimensions, manualScroll
+
+    func conflicts(with other: Self) -> Bool {
+        self == .global || other == .global || self == other
+            || (self == .application && other == .overlay) || (self == .overlay && other == .application)
+    }
+}
 
 enum ShortcutAction: String, CaseIterable, Codable, Sendable {
     case openCapture, openAreaCapture, openWindowCapture, openFullscreenCapture, openScrollingCapture, openScreenRecording
@@ -11,8 +18,17 @@ enum ShortcutAction: String, CaseIterable, Codable, Sendable {
     case confirmCapture, cancelCapture, toggleInstantCapture, toggleFreezeDisplay, toggleOCR
     case copyScreenshot, saveScreenshot
     case areaMode, fullscreenMode, windowMode, scrollingMode, timerMode, recordingMode
-    case snapshotMode
+    case snapshotMode, toggleCaptureMode
+    case toggleToolbarVisibility = "toggleOverlayVisibility"
     case selectLastArea, undoAnnotation, redoAnnotation
+    case nextToolbarGroup, previousToolbarGroup, previousToolbarGroupAlternate
+    case nextToolbarControl, previousToolbarControl, activateToolbarControl
+    case alignTextLeft, alignTextCenter, alignTextRight, boldText, italicText, underlineText
+    case selectAllText, cutText, copyText, pasteText, undoText, redoText
+    case confirmText, finishText, insertTextLineBreak
+    case selectAllRecognizedText, copyRecognizedTextSelection
+    case nextDimensionField, previousDimensionField, applyDimensions, cancelDimensionEdit
+    case scrollUp, scrollDown
 
     var overlayLaunch: (mode: CaptureMode, region: CaptureRegion?)? {
         switch self {
@@ -30,6 +46,12 @@ enum ShortcutAction: String, CaseIterable, Codable, Sendable {
         return switch self {
         case .previousArea, .restoreCapture, .stopCapture: .global
         case .preferences, .keymap, .closePreferences, .quit: .application
+        case .alignTextLeft, .alignTextCenter, .alignTextRight, .boldText, .italicText, .underlineText,
+             .selectAllText, .cutText, .copyText, .pasteText, .undoText, .redoText,
+             .confirmText, .finishText, .insertTextLineBreak: .textEditing
+        case .selectAllRecognizedText, .copyRecognizedTextSelection: .recognizedText
+        case .nextDimensionField, .previousDimensionField, .applyDimensions, .cancelDimensionEdit: .selectionDimensions
+        case .scrollUp, .scrollDown: .manualScroll
         default: .overlay
         }
     }
@@ -38,6 +60,10 @@ enum ShortcutAction: String, CaseIterable, Codable, Sendable {
         case .global: "Anywhere on your Mac"
         case .application: "While Karuto is active"
         case .overlay: "Capture overlay"
+        case .textEditing: "Annotation text editor"
+        case .recognizedText: "Recognized text"
+        case .selectionDimensions: "Selection dimensions"
+        case .manualScroll: "Manual scrolling capture"
         }
     }
     var title: String {
@@ -69,9 +95,40 @@ enum ShortcutAction: String, CaseIterable, Codable, Sendable {
         case .timerMode: "Toggle 3-second capture timer"
         case .recordingMode: "Select Screen Recording"
         case .snapshotMode: "Select Snapshot"
+        case .toggleCaptureMode: "Switch between Snapshot and Screen Recording"
+        case .toggleToolbarVisibility: "Hide or show the capture toolbar"
         case .selectLastArea: "Select last capture region"
         case .undoAnnotation: "Undo annotation"
         case .redoAnnotation: "Redo annotation"
+        case .nextToolbarGroup: "Next toolbar group"
+        case .previousToolbarGroup: "Previous toolbar group"
+        case .previousToolbarGroupAlternate: "Previous toolbar group (alternate)"
+        case .nextToolbarControl: "Next control in toolbar group"
+        case .previousToolbarControl: "Previous control in toolbar group"
+        case .activateToolbarControl: "Activate focused toolbar control"
+        case .alignTextLeft: "Align text left"
+        case .alignTextCenter: "Center text"
+        case .alignTextRight: "Align text right"
+        case .boldText: "Toggle bold"
+        case .italicText: "Toggle italic"
+        case .underlineText: "Toggle underline"
+        case .selectAllText: "Select all text"
+        case .cutText: "Cut text"
+        case .copyText: "Copy text"
+        case .pasteText: "Paste text"
+        case .undoText: "Undo text edit"
+        case .redoText: "Redo text edit"
+        case .confirmText: "Confirm text"
+        case .finishText: "Finish text editing"
+        case .insertTextLineBreak: "Insert line break"
+        case .selectAllRecognizedText: "Select all recognized text"
+        case .copyRecognizedTextSelection: "Copy selected recognized text"
+        case .nextDimensionField: "Next selection dimension field"
+        case .previousDimensionField: "Previous selection dimension field"
+        case .applyDimensions: "Apply selection dimensions"
+        case .cancelDimensionEdit: "Cancel editing selection dimensions"
+        case .scrollUp: "Scroll up during manual capture"
+        case .scrollDown: "Scroll down during manual capture"
         }
     }
     var defaultBinding: ShortcutBinding? {
@@ -81,14 +138,33 @@ enum ShortcutAction: String, CaseIterable, Codable, Sendable {
         case .closePreferences: ShortcutBinding(keyCode: 13, modifiers: .command)
         case .keymap: ShortcutBinding(keyCode: 43, modifiers: [.command, .option])
         case .quit: ShortcutBinding(keyCode: 12, modifiers: .command)
-        case .confirmCapture: ShortcutBinding(keyCode: 36, modifiers: [])
+        case .confirmCapture, .confirmText, .applyDimensions: ShortcutBinding(keyCode: 36, modifiers: [])
         case .toggleOCR: ShortcutBinding(keyCode: UInt16(kVK_ANSI_O), modifiers: [])
-        case .copyScreenshot: ShortcutBinding(keyCode: UInt16(kVK_ANSI_C), modifiers: .command)
+        case .toggleCaptureMode: ShortcutBinding(keyCode: UInt16(kVK_ANSI_Grave), modifiers: [])
+        case .toggleToolbarVisibility: ShortcutBinding(keyCode: UInt16(kVK_Tab), modifiers: [])
+        case .copyScreenshot, .copyText, .copyRecognizedTextSelection: ShortcutBinding(keyCode: UInt16(kVK_ANSI_C), modifiers: .command)
         case .saveScreenshot: ShortcutBinding(keyCode: UInt16(kVK_ANSI_S), modifiers: .command)
-        case .cancelCapture: ShortcutBinding(keyCode: 53, modifiers: [])
+        case .cancelCapture, .finishText, .cancelDimensionEdit: ShortcutBinding(keyCode: 53, modifiers: [])
         case .selectLastArea: ShortcutBinding(keyCode: 15, modifiers: .command)
-        case .undoAnnotation: ShortcutBinding(keyCode: 6, modifiers: .command)
-        case .redoAnnotation: ShortcutBinding(keyCode: 6, modifiers: [.command, .shift])
+        case .undoAnnotation, .undoText: ShortcutBinding(keyCode: 6, modifiers: .command)
+        case .redoAnnotation, .redoText: ShortcutBinding(keyCode: 6, modifiers: [.command, .shift])
+        case .nextToolbarGroup, .scrollDown: ShortcutBinding(keyCode: UInt16(kVK_DownArrow), modifiers: [])
+        case .previousToolbarGroup, .scrollUp: ShortcutBinding(keyCode: UInt16(kVK_UpArrow), modifiers: [])
+        case .previousToolbarGroupAlternate, .previousDimensionField: ShortcutBinding(keyCode: UInt16(kVK_Tab), modifiers: .shift)
+        case .nextToolbarControl: ShortcutBinding(keyCode: UInt16(kVK_RightArrow), modifiers: [])
+        case .previousToolbarControl: ShortcutBinding(keyCode: UInt16(kVK_LeftArrow), modifiers: [])
+        case .activateToolbarControl: ShortcutBinding(keyCode: UInt16(kVK_Space), modifiers: [])
+        case .alignTextLeft: ShortcutBinding(keyCode: UInt16(kVK_ANSI_L), modifiers: [.command, .shift])
+        case .alignTextCenter: ShortcutBinding(keyCode: UInt16(kVK_ANSI_E), modifiers: [.command, .shift])
+        case .alignTextRight: ShortcutBinding(keyCode: UInt16(kVK_ANSI_R), modifiers: [.command, .shift])
+        case .boldText: ShortcutBinding(keyCode: UInt16(kVK_ANSI_B), modifiers: .command)
+        case .italicText: ShortcutBinding(keyCode: UInt16(kVK_ANSI_I), modifiers: .command)
+        case .underlineText: ShortcutBinding(keyCode: UInt16(kVK_ANSI_U), modifiers: .command)
+        case .selectAllText, .selectAllRecognizedText: ShortcutBinding(keyCode: UInt16(kVK_ANSI_A), modifiers: .command)
+        case .cutText: ShortcutBinding(keyCode: UInt16(kVK_ANSI_X), modifiers: .command)
+        case .pasteText: ShortcutBinding(keyCode: UInt16(kVK_ANSI_V), modifiers: .command)
+        case .insertTextLineBreak: ShortcutBinding(keyCode: 36, modifiers: .shift)
+        case .nextDimensionField: ShortcutBinding(keyCode: UInt16(kVK_Tab), modifiers: [])
         default: nil
         }
     }
@@ -186,24 +262,39 @@ struct KeymapConfiguration: Codable, Equatable, Sendable {
         result.assignments[action.rawValue] = Assignment(binding: binding)
         return result
     }
+    func action(for binding: ShortcutBinding, in scope: ShortcutScope) -> ShortcutAction? {
+        ShortcutAction.allCases.first { $0.scope == scope && self.binding(for: $0) == binding }
+    }
     /// Existing custom shortcuts take precedence over newly introduced defaults.
     func adoptingEditorDefaults() -> Self {
         var result = self
-        for action in [ShortcutAction.selectLastArea, .undoAnnotation, .redoAnnotation, .copyScreenshot, .saveScreenshot, .toggleOCR]
-            where assignments[action.rawValue] == nil && assignments.values.contains(where: { $0.binding == action.defaultBinding }) {
+        let editorActions = [ShortcutAction.selectLastArea, .undoAnnotation, .redoAnnotation, .copyScreenshot, .saveScreenshot,
+                             .toggleOCR, .toggleCaptureMode, .toggleToolbarVisibility, .nextToolbarGroup, .previousToolbarGroup,
+                             .previousToolbarGroupAlternate, .nextToolbarControl, .previousToolbarControl, .activateToolbarControl]
+            + ShortcutAction.allCases.filter { [.textEditing, .recognizedText, .selectionDimensions, .manualScroll].contains($0.scope) }
+        for action in editorActions {
+            guard assignments[action.rawValue] == nil, let binding = action.defaultBinding,
+                  assignments.contains(where: { name, assignment in
+                      guard let other = ShortcutAction(rawValue: name) else { return false }
+                      return assignment.binding == binding && action.scope.conflicts(with: other.scope)
+                  }) else { continue }
             result = result.setting(nil, for: action)
         }
         return result
     }
     func validated() throws -> Self {
         guard version == 1 else { throw KeymapError.unsupportedVersion }
-        var used: [ShortcutBinding: ShortcutAction] = [:]
+        var used: [ShortcutBinding: [ShortcutAction]] = [:]
         for action in ShortcutAction.allCases {
             guard let binding = binding(for: action) else { continue }
             guard binding.isValid else { throw KeymapError.invalidBinding }
-            if action.scope != .overlay && !binding.hasCommandModifier { throw KeymapError.modifierRequired }
-            if let previous = used[binding] { throw KeymapError.conflict(previous, action) }
-            used[binding] = action
+            if (action.scope == .global || action.scope == .application) && !binding.hasCommandModifier {
+                throw KeymapError.modifierRequired
+            }
+            if let previous = used[binding]?.first(where: { action.scope.conflicts(with: $0.scope) }) {
+                throw KeymapError.conflict(previous, action)
+            }
+            used[binding, default: []].append(action)
         }
         return self
     }
@@ -278,7 +369,7 @@ final class KeymapController {
     }
     func action(for event: NSEvent, in scope: ShortcutScope) -> ShortcutAction? {
         guard !isRecordingShortcut, scope != .global, let binding = ShortcutBinding(event: event) else { return nil }
-        return ShortcutAction.allCases.first { $0.scope == scope && configuration.binding(for: $0) == binding }
+        return configuration.action(for: binding, in: scope)
     }
     func shutdown() {
         global.shutdown()
