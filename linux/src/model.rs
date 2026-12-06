@@ -238,6 +238,16 @@ pub enum Region {
 }
 
 impl Region {
+    pub fn shortcut(key: &str) -> Option<Self> {
+        match key {
+            "1" => Some(Self::Area),
+            "2" => Some(Self::Fullscreen),
+            "3" => Some(Self::Window),
+            "4" => Some(Self::Scrolling),
+            _ => None,
+        }
+    }
+
     pub fn uses_area(self) -> bool {
         matches!(self, Self::Area | Self::Scrolling)
     }
@@ -715,14 +725,10 @@ impl Selection {
         self.cancel_drag();
         let preserve = self.rect.is_some();
         self.mode = mode;
-        self.region = if preserve {
-            if mode.supports(self.region) {
-                self.region
-            } else {
-                Region::Area
-            }
+        self.region = if mode.supports(self.region) {
+            self.region
         } else {
-            self.preferences.capture(mode).region
+            Region::Area
         };
         self.reset_target(preserve);
     }
@@ -1493,7 +1499,7 @@ mod tests {
     }
 
     #[test]
-    fn modes_remember_independent_timer_and_region_and_scrolling_is_transient() {
+    fn switching_capture_mode_preserves_region_and_scrolling_is_transient() {
         let mut selection = Selection::new(OUTPUT, Preferences::default());
         selection.preferences.freeze_display = true;
         assert!(selection.freeze_display());
@@ -1510,12 +1516,26 @@ mod tests {
         selection.set_region(Region::Window);
         selection.set_timer(5);
         selection.set_mode(Mode::Snapshot);
-        assert_eq!(selection.region, Region::Fullscreen);
+        assert_eq!(selection.region, Region::Window);
         assert_eq!(selection.timer(), 3);
         assert!(selection.instant_capture());
         selection.set_mode(Mode::Record);
         assert_eq!(selection.region, Region::Window);
         assert_eq!(selection.timer(), 5);
+    }
+
+    #[test]
+    fn capture_region_shortcuts_match_toolbar_order() {
+        assert_eq!(
+            ["1", "2", "3", "4", "5"].map(Region::shortcut),
+            [
+                Some(Region::Area),
+                Some(Region::Fullscreen),
+                Some(Region::Window),
+                Some(Region::Scrolling),
+                None
+            ]
+        );
     }
 
     #[test]

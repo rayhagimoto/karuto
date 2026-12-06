@@ -555,7 +555,11 @@ impl Session {
         let mut selection = Selection::new(bounds, preferences);
         match launch {
             Launch::Region(region) => selection.set_region(region),
-            Launch::Record => selection.set_mode(Mode::Record),
+            Launch::Record => {
+                let region = selection.preferences.record.region;
+                selection.set_mode(Mode::Record);
+                selection.set_region(region);
+            }
             _ => (),
         }
         let saved_recording = selection.preferences.recording;
@@ -1477,6 +1481,17 @@ fn key(surface: &mut Surface, event: &KeyEvent, tx: &mut Tx) -> bool {
                 } else {
                     Mode::Snapshot
                 })
+            }
+            Key::Text(value)
+                if !event.mods.ctrl
+                    && !event.mods.cmd
+                    && !event.mods.alt
+                    && !event.mods.logo
+                    && !event.mods.shift
+                    && Region::shortcut(value)
+                        .is_some_and(|region| session.selection.mode.supports(region)) =>
+            {
+                Action::Region(Region::shortcut(value).unwrap())
             }
             Key::Text(value) if value.eq_ignore_ascii_case("o") => Action::Ocr,
             _ if is_shortcuts_key(event, tx) => Action::Dialog(Dialog::Shortcuts),

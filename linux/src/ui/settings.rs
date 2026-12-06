@@ -252,12 +252,14 @@ fn apply_folder(surface: &mut Surface, tx: &mut Tx) {
 
 const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
     (
-        "Application",
-        &[("Settings", "Ctrl+,"), ("Keyboard Shortcuts", "Ctrl+Alt+,")],
-    ),
-    (
-        "Selection",
+        "In Overlay",
         &[
+            ("Settings", "Ctrl+,"),
+            ("Keyboard Shortcuts", "Ctrl+Alt+,"),
+            ("Select area", "1"),
+            ("Select display", "2"),
+            ("Select window", "3"),
+            ("Scrolling capture", "4"),
             ("Capture or continue", "Enter"),
             ("Cancel current edit or selection", "Escape"),
             ("Hide or show toolbar", "Tab"),
@@ -269,7 +271,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "Toolbar",
+        "In Overlay Toolbar",
         &[
             ("Next group", "↓"),
             ("Previous group", "↑ / Shift+Tab"),
@@ -278,7 +280,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "Dimensions",
+        "In Dimension Editor",
         &[
             ("Move between dimensions", "Tab / Shift+Tab"),
             ("Apply dimensions", "Enter"),
@@ -286,14 +288,14 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "Annotation",
+        "In Capture Editor",
         &[
             ("Undo annotation", "Ctrl+Z"),
             ("Redo annotation", "Ctrl+Shift+Z"),
         ],
     ),
     (
-        "Annotation Text",
+        "In Text Editor",
         &[
             ("Finish editing", "Enter / Escape"),
             ("Insert a line break", "Shift+Enter"),
