@@ -4,6 +4,8 @@
 
 A lightweight, local-first capture utility for macOS. Capture screenshots, record your screen, and stitch scrolling content in browsers or Mac apps. Karuto uses a native Swift interface with AppKit and SwiftUI, ScreenCaptureKit, and a small Rust stitching core. No browser extension or cloud account is required.
 
+**Linux / Omarchy.** This branch includes a native Rust and Rune picker, annotation tools, screen recording, and scrolling capture. [Build and run on Linux](linux/README.md).
+
 **Alpha.** Karuto is under active development. See the [changelog](CHANGELOG.md) for release notes.
 
 ## Features

@@ -1,0 +1,35 @@
+[Desktop Entry]
+Type=Application
+Name=Karuto
+GenericName=Screenshot and screen recording
+Comment=Capture, annotate, and record your screen
+Exec=karuto capture
+Icon=local.karuto.app
+Terminal=false
+Categories=Graphics;Photography;
+Keywords=Screenshot;Screen Capture;Screen Recording;OCR;
+Actions=Area;Fullscreen;Window;Scrolling;Record;Settings;
+
+[Desktop Action Area]
+Name=Capture Area
+Exec=karuto capture area
+
+[Desktop Action Fullscreen]
+Name=Capture Screen
+Exec=karuto capture fullscreen
+
+[Desktop Action Window]
+Name=Capture Window
+Exec=karuto capture window
+
+[Desktop Action Scrolling]
+Name=Capture Scrolling Area
+Exec=karuto capture scrolling
+
+[Desktop Action Record]
+Name=Record Screen
+Exec=karuto capture record
+
+[Desktop Action Settings]
+Name=Settings
+Exec=karuto settings
