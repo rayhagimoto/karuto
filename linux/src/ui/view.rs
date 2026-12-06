@@ -106,6 +106,27 @@ pub(super) fn render(surface: &Surface, _: &mut Cx<Surface>) -> El {
                     rune::Pixels::from_rgba(layer.width(), layer.height(), layer.into_raw());
                 canvas = canvas.child(at(el().pixels(&pixels), area, screen));
             }
+            if session.countdown.is_none()
+                && !editor.is_typing()
+                && let Some(mark) = editor.draft.as_ref().filter(|mark| mark.tool == Tool::Text)
+            {
+                let box_rect = mark.rect();
+                if box_rect.width > 1.0 && box_rect.height > 1.0 {
+                    let frame = Rect::new(
+                        area.x + box_rect.x,
+                        area.y + box_rect.y,
+                        box_rect.width,
+                        box_rect.height,
+                    );
+                    canvas = canvas.child(at(
+                        el().key("text-draft-outline")
+                            .border(1.0, Color::WHITE)
+                            .shadow(0.0, 2.0, Color::BLACK.alpha(0.86)),
+                        frame,
+                        screen,
+                    ));
+                }
+            }
             if session.countdown.is_none() {
                 for (index, point) in area.handles().into_iter().enumerate() {
                     let size = HANDLE_SIZE;
@@ -406,11 +427,29 @@ fn canvas_cursor(session: &Session) -> Cursor {
 }
 
 pub(super) fn rgb([r, g, b]: [u8; 3]) -> Color {
+    // Omarchy palettes are sRGB; Rune's Color channels are linear sRGB.
+    let linear = |channel: u8| {
+        let value = f32::from(channel) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
     Color {
-        r: f32::from(r) / 255.0,
-        g: f32::from(g) / 255.0,
-        b: f32::from(b) / 255.0,
+        r: linear(r),
+        g: linear(g),
+        b: linear(b),
         a: 1.0,
+    }
+}
+
+#[cfg(test)]
+mod color_tests {
+    #[test]
+    fn omarchy_srgb_colors_round_trip_through_rune() {
+        assert_eq!(super::rgb([0x1e, 0x1e, 0x2e]).hex(), "#1e1e2eff");
+        assert_eq!(super::rgb([0x89, 0xb4, 0xfa]).hex(), "#89b4faff");
     }
 }
 
@@ -421,7 +460,7 @@ fn label(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
 fn panel(content: El, theme: Theme, radius: f32) -> El {
     content
         .radius(radius)
-        .fill(rgb(theme.panel).alpha(0.98))
+        .fill(rgb(theme.panel).alpha(0.96))
         .border(1.0, rgb(theme.border))
         .shadow(4.0, 18.0, Color::BLACK.alpha(0.46))
 }
