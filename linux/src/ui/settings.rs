@@ -14,14 +14,29 @@ pub(super) fn render(session: &Session, full_window: bool, folder: &TextEdit) ->
         .items_center()
         .justify_between()
         .gap(10.0)
-        .child(label("Settings", 21.0, 650.0, theme.foreground))
-        .child(button(
-            theme,
-            "Keyboard Shortcuts",
-            Action::Dialog(Dialog::Shortcuts),
-            false,
-        ))
-        .children((!full_window).then(|| button(theme, "Done", Action::CloseDialog, true)));
+        .child(
+            col()
+                .gap(3.0)
+                .child(label("Settings", 24.0, 700.0, theme.foreground))
+                .child(label(
+                    "Make Karuto feel like yours",
+                    12.0,
+                    400.0,
+                    theme.muted,
+                )),
+        )
+        .child(
+            row()
+                .items_center()
+                .gap(8.0)
+                .child(button(
+                    theme,
+                    "Keyboard Shortcuts",
+                    Action::Dialog(Dialog::Shortcuts),
+                    false,
+                ))
+                .children((!full_window).then(|| button(theme, "Done", Action::CloseDialog, true))),
+        );
     let folder_field = text_input(folder, TextStyle::new(13.0, 400.0))
         .key("settings-save-folder")
         .label("Save folder")
@@ -33,9 +48,9 @@ pub(super) fn render(session: &Session, full_window: bool, folder: &TextEdit) ->
         .grow(1.0)
         .h(32.0)
         .px(9.0)
+        .py(7.0)
         .radius(6.0)
         .fill(color(theme.panel))
-        .border(1.0, color(theme.border))
         .focus_ring(2.0, 1.0, color(theme.accent))
         .on_edit(|surface: &mut Surface| &mut surface.settings_folder)
         .on_submit(apply_folder);
@@ -211,7 +226,7 @@ pub(super) fn render(session: &Session, full_window: bool, folder: &TextEdit) ->
             ),
         ));
     let content = col()
-        .gap(14.0)
+        .gap(16.0)
         .w_full()
         .child(general)
         .child(appearance)
@@ -317,9 +332,9 @@ pub(super) fn shortcuts(session: &Session, search: &TextEdit) -> El {
         .w_full()
         .h(34.0)
         .px(10.0)
+        .py(8.0)
         .radius(7.0)
         .fill(color(theme.panel))
-        .border(1.0, color(theme.border))
         .focus_ring(2.0, 1.0, color(theme.accent))
         .on_edit(|surface: &mut Surface| &mut surface.settings_search);
     let mut content = col().gap(14.0).w_full().child(search_field);
@@ -382,14 +397,15 @@ fn panel(theme: Theme, header: El, content: El, notice: Option<&str>) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .padding(16.0)
-        .gap(12.0)
+        .padding(24.0)
+        .gap(18.0)
+        .items_center()
         .fill(color(theme.panel))
-        .child(header)
-        .child(el().w_full().h(1.0).fill(color(theme.border)))
+        .child(el().w_full().max_w(700.0).child(header))
         .child(
             col()
                 .w_full()
+                .max_w(700.0)
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
@@ -403,13 +419,21 @@ fn panel(theme: Theme, header: El, content: El, notice: Option<&str>) -> El {
 }
 
 fn section(theme: Theme, title: &str) -> El {
+    let description = match title {
+        "General" => Some("Choose where captures go and how previews behave."),
+        "Appearance" => Some("Adjust the look and size of your controls."),
+        "Capture" => Some("Choose how a capture starts."),
+        "Recording" => Some("Set video quality and audio sources."),
+        _ => None,
+    };
     col()
         .w_full()
-        .gap(7.0)
-        .padding(12.0)
-        .radius(8.0)
-        .border(1.0, color(theme.border))
-        .child(label(title, 14.0, 650.0, theme.foreground))
+        .gap(9.0)
+        .padding(18.0)
+        .radius(12.0)
+        .fill(color(theme.selected).alpha(0.35))
+        .child(label(title, 15.0, 650.0, theme.foreground))
+        .children(description.map(|text| label(text, 12.0, 400.0, theme.muted).wrap()))
 }
 
 fn setting(theme: Theme, name: &str, control: El) -> El {
@@ -419,6 +443,7 @@ fn setting(theme: Theme, name: &str, control: El) -> El {
         .items_center()
         .justify_between()
         .gap(10.0)
+        .py(3.0)
         .child(label(name, 13.0, 450.0, theme.foreground).min_w(0.0).wrap())
         .child(control)
 }
@@ -444,11 +469,7 @@ fn scale_stepper(theme: Theme, scale: f32, palette: bool) -> El {
 
 fn toggle(theme: Theme, name: &str, on: bool, action: Action) -> El {
     let track = if on { theme.accent } else { theme.border };
-    let knob = if on {
-        theme.accent_text
-    } else {
-        theme.foreground
-    };
+    let knob = theme.foreground;
     let track_row = row()
         .key("toggle")
         .size(37.0, 22.0)
@@ -489,16 +510,16 @@ fn button_style(theme: Theme, name: &str, selected: bool) -> El {
         .hit()
         .focusable(true)
         .focus_ring(2.0, 1.0, color(theme.accent))
-        .fill(color(if selected { theme.accent } else { theme.panel }))
+        .fill(color(if selected {
+            theme.accent
+        } else {
+            theme.selected
+        }))
         .hover(color(if selected {
             theme.accent
         } else {
             theme.selected
         }))
-        .border(
-            1.0,
-            color(if selected { theme.accent } else { theme.border }),
-        )
         .child(label(
             name,
             12.0,

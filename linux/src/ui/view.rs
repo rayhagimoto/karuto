@@ -331,6 +331,7 @@ pub(super) fn render(surface: &Surface, _: &mut Cx<Surface>) -> El {
             Dialog::Recording => (498.0, 370.0),
             Dialog::Scrolling => (490.0, 240.0),
             Dialog::About => (380.0, 220.0),
+            Dialog::Settings => (692.0, 760.0),
             _ => (692.0, 560.0),
         };
         let width = size.0.min(screen.width - 20.0);
@@ -349,11 +350,16 @@ pub(super) fn render(surface: &Surface, _: &mut Cx<Surface>) -> El {
             Dialog::Scrolling => scrolling_dialog(&session),
             Dialog::About => settings::about(&session),
         };
-        root = root.child(at(
-            panel(content.hit(), session.theme, 18.0).clip_rounded(18.0),
-            area,
-            screen,
-        ));
+        let dialog_panel = if dialog == Dialog::Settings {
+            content
+                .hit()
+                .radius(18.0)
+                .fill(rgb(session.theme.panel))
+                .shadow(4.0, 18.0, Color::BLACK.alpha(0.46))
+        } else {
+            panel(content.hit(), session.theme, 18.0)
+        };
+        root = root.child(at(dialog_panel.clip_rounded(18.0), area, screen));
     }
     root
 }
