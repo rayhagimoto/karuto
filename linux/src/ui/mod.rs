@@ -596,10 +596,11 @@ impl Session {
             artifact: None,
             recording: backend::RecordingOptions {
                 fps: saved_recording.fps,
-                native: saved_recording.native,
+                quality: saved_recording.quality,
                 cursor: saved_recording.cursor,
                 microphone: saved_recording.microphone,
                 system_audio: saved_recording.system_audio,
+                ..Default::default()
             },
             automatic_scroll_available,
             ocr: None,
@@ -750,20 +751,23 @@ impl Session {
         self.toolbar_offset = Point::default();
     }
 
-    fn make_request(&self, destination: Destination) -> Option<Request> {
-        let target = if self.selection.region.uses_area() {
+    fn capture_target(&self) -> Option<Target> {
+        if self.selection.region.uses_area() {
             let area = self.selection.rect?.integral();
             let desktop = self.desktop.as_ref()?;
             let display = desktop
                 .displays
                 .iter()
                 .find(|display| rect(display.rect) == self.selection.bounds)?;
-            Target::Area(display.clone(), capture_rect(area))
+            Some(Target::Area(display.clone(), capture_rect(area)))
         } else {
-            self.target.clone()?
-        };
+            self.target.clone()
+        }
+    }
+
+    fn make_request(&self, destination: Destination) -> Option<Request> {
         Some(Request {
-            target,
+            target: self.capture_target()?,
             mode: self.selection.mode,
             region: self.selection.region,
             delay: self.selection.timer(),
@@ -1249,7 +1253,7 @@ fn act(surface: &mut Surface, action: Action, tx: &mut Tx) {
             prefs_changed = true;
         }
         Action::RecordFps(fps) => session.recording.fps = fps,
-        Action::RecordQuality => session.recording.native = !session.recording.native,
+        Action::RecordQuality => session.recording.quality = session.recording.quality.next(),
         Action::RecordCursor => session.recording.cursor = !session.recording.cursor,
         Action::RecordMic => session.recording.microphone = !session.recording.microphone,
         Action::RecordAudio => session.recording.system_audio = !session.recording.system_audio,
@@ -1317,7 +1321,7 @@ fn act(surface: &mut Surface, action: Action, tx: &mut Tx) {
     ) {
         session.selection.preferences.recording = model::RecordingPreferences {
             fps: session.recording.fps,
-            native: session.recording.native,
+            quality: session.recording.quality,
             cursor: session.recording.cursor,
             microphone: session.recording.microphone,
             system_audio: session.recording.system_audio,

@@ -1,4 +1,5 @@
 use super::{Display, HyprDisplay, PendingOutput, Rect, Target, bounded_output, hypr_json};
+use crate::model::RecordingQuality;
 use anyhow::{Context, Result, ensure};
 use image::{Rgb, RgbImage, imageops};
 use serde::Deserialize;
@@ -22,7 +23,8 @@ pub use audio::RecordingControls;
 #[derive(Debug, Clone)]
 pub struct RecordingOptions {
     pub fps: u32,
-    pub native: bool,
+    pub quality: RecordingQuality,
+    pub fit_1080p: bool,
     pub cursor: bool,
     pub microphone: bool,
     pub system_audio: bool,
@@ -32,7 +34,8 @@ impl Default for RecordingOptions {
     fn default() -> Self {
         Self {
             fps: 30,
-            native: true,
+            quality: RecordingQuality::default(),
+            fit_1080p: false,
             cursor: true,
             microphone: false,
             system_audio: false,
@@ -129,7 +132,7 @@ impl Recording {
             target.recording_frame(options.cursor)?
         };
         let (width, height) = first.dimensions();
-        let (output_width, output_height) = recording_size(width, height, options.native)?;
+        let (output_width, output_height) = recording_size(width, height, options.fit_1080p)?;
         let mut command = Command::new("ffmpeg");
         command.args([
             "-hide_banner",
@@ -197,6 +200,8 @@ impl Recording {
                 "yuv420p",
                 "-c:v",
                 "libx264",
+                "-crf",
+                software_quality(options.quality),
                 "-preset",
                 "ultrafast",
                 "-threads",
@@ -378,7 +383,7 @@ fn gpu_region_source(
         || !display.rect.contains(area)
         || area.width % 2 != 0
         || area.height % 2 != 0
-        || recording_size(area.width, area.height, options.native).is_err()
+        || recording_size(area.width, area.height, options.fit_1080p).is_err()
     {
         return None;
     }
@@ -423,8 +428,16 @@ fn gpu_command(source: &str, options: &RecordingOptions, path: &Path) -> Command
         &options.fps.to_string(),
         "-fm",
         "cfr",
+        "-bm",
+        "qp",
+        "-q",
+        gpu_quality(options.quality),
         "-s",
-        if options.native { "0x0" } else { "1920x1080" },
+        if options.fit_1080p {
+            "1920x1080"
+        } else {
+            "0x0"
+        },
         "-cursor",
         if options.cursor { "yes" } else { "no" },
     ]);
@@ -447,6 +460,24 @@ fn gpu_command(source: &str, options: &RecordingOptions, path: &Path) -> Command
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     command
+}
+
+fn software_quality(quality: RecordingQuality) -> &'static str {
+    match quality {
+        RecordingQuality::Balanced => "23",
+        RecordingQuality::LargerFile => "17",
+        RecordingQuality::Native => "10",
+        RecordingQuality::SmallerFile => "29",
+    }
+}
+
+fn gpu_quality(quality: RecordingQuality) -> &'static str {
+    match quality {
+        RecordingQuality::Balanced => "high",
+        RecordingQuality::LargerFile => "very_high",
+        RecordingQuality::Native => "ultra",
+        RecordingQuality::SmallerFile => "medium",
+    }
 }
 
 fn append_audio_input(command: &mut Command, options: &RecordingOptions) -> Result<()> {
@@ -492,23 +523,38 @@ fn wait_for_exit(child: &mut Child) -> Result<ExitStatus> {
     }
 }
 
-fn recording_size(width: u32, height: u32, native: bool) -> Result<(u32, u32)> {
+pub fn recording_size_hint(target: &Target) -> Option<(u32, u32)> {
+    let (display, region) = match target {
+        Target::Area(display, region) => (display, *region),
+        Target::Display(display) => (display, display.rect),
+        Target::Window(_) => return None,
+    };
+    if display.scale < 1.0 || display.scale.fract() != 0.0 {
+        return None;
+    }
+    let scale = display.scale as u32;
+    let width = region.width.checked_mul(scale)?;
+    let height = region.height.checked_mul(scale)?;
+    recording_size(width, height, false).ok()
+}
+
+fn recording_size(width: u32, height: u32, fit_1080p: bool) -> Result<(u32, u32)> {
     ensure!(
         width >= 2 && height >= 2,
         "Choose an area at least 2 pixels wide and high"
     );
-    let scale = if native {
-        1.0
-    } else {
+    let scale = if fit_1080p {
         (1920.0 / f64::from(width))
             .min(1080.0 / f64::from(height))
             .min(1.0)
+    } else {
+        1.0
     };
     let width = ((f64::from(width) * scale) as u32 / 2 * 2).max(2);
     let height = ((f64::from(height) * scale) as u32 / 2 * 2).max(2);
     ensure!(
         width <= 4096 && height <= 4096,
-        "Choose 1080p or an area no larger than 4096×4096 pixels"
+        "Choose a capture area no larger than 4096 × 4096 pixels"
     );
     Ok((width, height))
 }
@@ -655,7 +701,7 @@ mod tests {
     fn gsr_region_is_one_global_geometry_argument() {
         let options = RecordingOptions {
             fps: 120,
-            native: false,
+            fit_1080p: true,
             cursor: false,
             microphone: true,
             system_audio: true,
@@ -682,6 +728,10 @@ mod tests {
                 "120",
                 "-fm",
                 "cfr",
+                "-bm",
+                "qp",
+                "-q",
+                "high",
                 "-s",
                 "1920x1080",
                 "-cursor",
@@ -692,10 +742,7 @@ mod tests {
                 "capture file.partial",
             ]
         );
-        let native = RecordingOptions {
-            native: true,
-            ..RecordingOptions::default()
-        };
+        let native = RecordingOptions::default();
         let command = gpu_command(&source, &native, Path::new("native.partial"));
         let args: Vec<_> = command.get_args().collect();
         assert!(args.windows(2).any(|pair| pair == ["-s", "0x0"]));

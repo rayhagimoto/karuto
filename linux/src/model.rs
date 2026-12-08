@@ -285,7 +285,7 @@ pub enum Appearance {
 #[serde(default)]
 pub struct RecordingPreferences {
     pub fps: u32,
-    pub native: bool,
+    pub quality: RecordingQuality,
     pub cursor: bool,
     pub microphone: bool,
     pub system_audio: bool,
@@ -295,10 +295,40 @@ impl Default for RecordingPreferences {
     fn default() -> Self {
         Self {
             fps: 30,
-            native: true,
+            quality: RecordingQuality::default(),
             cursor: true,
             microphone: false,
             system_audio: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingQuality {
+    #[default]
+    Balanced,
+    LargerFile,
+    Native,
+    SmallerFile,
+}
+
+impl RecordingQuality {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => "Balanced",
+            Self::LargerFile => "Larger file",
+            Self::Native => "Native",
+            Self::SmallerFile => "Smaller file",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Balanced => Self::LargerFile,
+            Self::LargerFile => Self::Native,
+            Self::Native => Self::SmallerFile,
+            Self::SmallerFile => Self::Balanced,
         }
     }
 }
@@ -389,7 +419,7 @@ impl Preferences {
             record.delay_seconds,
             record.instant_capture,
             recording.fps,
-            recording.native,
+            recording.quality,
             recording.cursor,
             recording.microphone,
             recording.system_audio,
@@ -1635,17 +1665,35 @@ mod tests {
     }
 
     #[test]
+    fn recording_quality_cycles_in_picker_order() {
+        use RecordingQuality::{Balanced, LargerFile, Native, SmallerFile};
+
+        let choices: Vec<_> = std::iter::successors(Some(RecordingQuality::default()), |quality| {
+            Some(quality.next())
+        })
+        .take(5)
+        .collect();
+        assert_eq!(
+            choices,
+            [Balanced, LargerFile, Native, SmallerFile, Balanced]
+        );
+    }
+
+    #[test]
     fn older_preferences_inherit_defaults_and_saved_values_are_normalized() {
         let directory = env::temp_dir().join(format!("karuto-prefs-test-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
         let file = directory.join("preferences.json");
-        fs::write(&file, r#"{"toolbar_scale": 9, "snapshot": {"region": "window", "delay_seconds": 2}, "record": {"region": "scrolling"}}"#).unwrap();
+        fs::write(&file, r#"{"toolbar_scale": 9, "snapshot": {"region": "window", "delay_seconds": 2}, "record": {"region": "scrolling"}, "recording": {"native": false, "fps": 60, "system_audio": true}}"#).unwrap();
         let mut preferences = Preferences::read_from(&file);
         assert!(preferences.auto_copy);
         assert_eq!(preferences.toolbar_scale, 4.0);
         assert_eq!(preferences.snapshot.region, Region::Window);
         assert_eq!(preferences.snapshot.delay_seconds, 0);
         assert_eq!(preferences.record.region, Region::Area);
+        assert_eq!(preferences.recording.quality, RecordingQuality::Balanced);
+        assert_eq!(preferences.recording.fps, 60);
+        assert!(preferences.recording.system_audio);
         preferences.palette_scale = 0.72;
         preferences.save_to(&file).unwrap();
         assert!(
@@ -1669,6 +1717,7 @@ mod tests {
         first_edit.snapshot.instant_capture = true;
         first_edit.auto_save = true;
         let mut second_edit = second_reader.clone();
+        second_edit.recording.quality = RecordingQuality::Native;
         second_edit.recording.microphone = true;
         second_edit.snapshot.delay_seconds = 3;
         second_edit.toolbar_scale = 2.0;
@@ -1685,6 +1734,7 @@ mod tests {
 
         let merged = Preferences::read_from(&file);
         assert_eq!(merged.recording.fps, 60);
+        assert_eq!(merged.recording.quality, RecordingQuality::Native);
         assert!(merged.recording.microphone);
         assert_eq!(merged.snapshot.delay_seconds, 3);
         assert!(merged.snapshot.instant_capture);

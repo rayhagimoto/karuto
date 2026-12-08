@@ -2,6 +2,7 @@ use crate::backend::{
     AutomaticScroll, Desktop, Recording, RecordingOptions, Rect, ScrollCapture, Target,
     automatic_scroll_available, recognize_text, save_png,
 };
+use crate::model::RecordingQuality;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -112,7 +113,7 @@ fn help(args: &[String]) -> Result<Option<Value>> {
         [] => HELP.to_string(),
         [command] => match command.as_str() {
             "screenshot" => format!("Usage: karuto screenshot TARGET --output PATH [--cursor] [--no-shadow]\n{TARGET_HELP}"),
-            "record" => format!("Usage: karuto record TARGET --output PATH --duration SECONDS [--fps 30|60|120] [--native|--fit-1080p] [--system-audio] [--microphone] [--no-cursor]\nRecords at native resolution by default.\n{TARGET_HELP}"),
+            "record" => format!("Usage: karuto record TARGET --output PATH --duration SECONDS [--fps 30|60|120] [--quality balanced|larger-file|native|smaller-file] [--system-audio] [--microphone] [--no-cursor]\nRecords at native resolution with balanced quality by default.\n{TARGET_HELP}"),
             "scroll" => "Usage: karuto scroll --area DISPLAY X Y WIDTH HEIGHT --output PATH [--duration SECONDS] [--manual]\nFor automatic scrolling, leave the pointer over the pane. For manual scrolling, specify duration and scroll slowly. Duration must be 1–120 seconds.".into(),
             "scroll-region" => "Usage: karuto scroll-region --window ID --point X Y".into(),
             "ocr" => format!("Usage: karuto ocr TARGET\n{TARGET_HELP}"),
@@ -219,7 +220,8 @@ fn parse(command: &str, args: &[String]) -> Result<Request> {
     let mut output = None;
     let mut duration = None;
     let mut fps = None;
-    let mut native = None;
+    let mut quality = None;
+    let mut fit_1080p = None;
     let mut recording = RecordingOptions::default();
     let mut cursor = false;
     let mut manual = false;
@@ -285,9 +287,23 @@ fn parse(command: &str, args: &[String]) -> Result<Request> {
                 fps = Some(rate);
             }
             "--no-cursor" if command == "record" => recording.cursor = false,
+            "--quality" if command == "record" => {
+                arguments(quality.is_none(), "Specify at most one recording quality")?;
+                quality = Some(match value()? {
+                    "balanced" => RecordingQuality::Balanced,
+                    "larger-file" => RecordingQuality::LargerFile,
+                    "native" => RecordingQuality::Native,
+                    "smaller-file" => RecordingQuality::SmallerFile,
+                    _ => return Err(CliError::new(2, "Choose balanced, larger-file, native or smaller-file for recording quality").into()),
+                });
+            }
+            // Preserve resolution flags used by existing scripts.
             "--native" | "--fit-1080p" if command == "record" => {
-                arguments(native.is_none(), "Specify at most one recording resolution")?;
-                native = Some(flag == "--native");
+                arguments(
+                    fit_1080p.is_none(),
+                    "Specify at most one recording resolution",
+                )?;
+                fit_1080p = Some(flag == "--fit-1080p");
             }
             "--microphone" if command == "record" => recording.microphone = true,
             "--system-audio" if command == "record" => recording.system_audio = true,
@@ -317,7 +333,8 @@ fn parse(command: &str, args: &[String]) -> Result<Request> {
         "Manual scrolling requires --duration",
     )?;
     recording.fps = fps.unwrap_or(recording.fps);
-    recording.native = native.unwrap_or(recording.native);
+    recording.quality = quality.unwrap_or(recording.quality);
+    recording.fit_1080p = fit_1080p.unwrap_or(recording.fit_1080p);
     Ok(Request {
         target,
         output,

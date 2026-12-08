@@ -184,6 +184,23 @@ assert all(abs(a - b) <= 6 for a, b in zip(frames[:3], (37, 44, 54))), frames[:3
 assert all(abs(a - b) <= 6 for a, b in zip(frames[-3:], (41, 148, 100))), frames[-3:]
 PY
 
+texture="$staging/quality-texture.png"
+magick -seed 42 -size 800x600 plasma:fractal -depth 8 "PNG24:$texture"
+sway_command "output HEADLESS-1 bg \"$texture\" fill"
+wait_for_background HEADLESS-1 "$(magick "$texture" -format '%[pixel:p{1,1}]' info:)"
+previous_size=0
+# Use the same detailed content for each profile and check that compression, size and cadence behave independently.
+for quality in smaller-file balanced larger-file native; do
+  video="$staging/quality-$quality.mp4"
+  "$binary" record --area HEADLESS-1 100 100 320 200 --duration 1 --fps 60 --quality "$quality" --no-cursor --output "$video"
+  ffprobe -v error -select_streams v:0 -show_entries stream=width,height,avg_frame_rate -of json "$video" |
+    jq -e '.streams[0] | .width == 320 and .height == 200 and .avg_frame_rate == "60/1"'
+  bytes=$(stat -c %s "$video")
+  printf '%s quality: %s bytes\n' "$quality" "$bytes"
+  (( bytes > previous_size ))
+  previous_size=$bytes
+done
+
 sway_command 'focus output HEADLESS-1'
 GTK_A11Y=none python3 "$script_dir/recording-motion.py" > "$staging/motion.log" 2>&1 &
 document=$!

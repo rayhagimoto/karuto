@@ -2,6 +2,8 @@
 
 The native Rust application uses Rune for the selection overlay and controls. It reads the active Omarchy palette. The macOS source and its visual references remain in the parent repository.
 
+![Karuto on Linux with a selected area, resize handles, an annotation palette above it, and the capture toolbar below](assets/screenshots/area-picker.png)
+
 ## Build and run
 
 From the repository root on Arch Linux, use a current Rust toolchain and the build/runtime dependencies listed in [PKGBUILD](PKGBUILD). The first build fetches a pinned Rune revision and its Rust dependencies.
@@ -11,7 +13,7 @@ cargo build --release --locked --manifest-path linux/Cargo.toml
 linux/target/release/karuto capture
 ```
 
-For an Arch package, run `makepkg -s` from `linux/`. Installing the package supplies the `karuto` command and a launcher entry. Desktop shortcuts can invoke `karuto capture`, `karuto previous-area` and `karuto stop`. For an already-built local archive, install it with `sudo pacman -U ./dist/karuto-0.2.0-1-x86_64.pkg.tar.zst` from the repository root. Run `karuto --version` to check the installed version.
+Build an Arch package with `makepkg -s` from `linux/`, or download the archive from the [Linux 0.2.0 release](https://github.com/rayhagimoto/karuto/releases/tag/linux-v0.2.0) and install it with `sudo pacman -U ./karuto-0.2.0-1-x86_64.pkg.tar.zst`. The package supplies the `karuto` command and a launcher entry. Desktop shortcuts can invoke `karuto capture`, `karuto previous-area` and `karuto stop`. Run `karuto --version` to check the installed version.
 
 To open the picker with **Ctrl+Shift+4**, choose the binding for the active Hyprland configuration. On Omarchy with Lua, add the following line to `~/.config/hypr/bindings.lua`.
 
@@ -46,6 +48,20 @@ karuto screenshot --display DP-1 --output /tmp/karuto-display.png
 karuto screenshot --area DP-1 10 10 200 100 --output /tmp/karuto-area.png
 ```
 
+## Record and review
+
+Recordings default to native resolution and 30 fps. The MP4 uses the chosen 30, 60 or 120 fps cadence. The compositor and capture hardware determine how often the image can update within that cadence.
+
+Click the current value in the **Quality** row of recording setup or Settings to cycle through **Balanced**, **Larger file**, **Native**, and **Smaller file**. Balanced is the default. Native applies the least compression. All four choices keep the capture dimensions and frame rate. For CLI recordings, pass `--quality balanced`, `--quality larger-file`, `--quality native`, or `--quality smaller-file`.
+
+The recording bar controls system audio, microphone and cursor while a capture is running. It sits above the selection when possible and moves outside the recorded pixels where space allows. In a single-display fullscreen capture, the bar appears at the top center of the recording. Interactive recordings use the software capture path for live cursor control.
+
+![Live recording bar above the selected area with elapsed time, system audio, microphone, cursor, and stop controls](assets/screenshots/recording-controls.png)
+
+The preview shows a frame from the recording. From there you can play the recording in your default player, show it in its folder, or move it to Trash.
+
+![Saved recording preview showing the video thumbnail, dimensions, file size, duration, and Play and Trash controls](assets/screenshots/recording-preview.png)
+
 ## Verify a build
 
 ```sh
@@ -64,8 +80,6 @@ The tray and picker run separately. Quitting the picker releases its display-siz
 
 - Capture supports live and frozen PNG, staged annotations, local OCR, H.264 recordings and stitched scrolling PNGs. Linux runtime helpers and optional dependencies are listed in [PKGBUILD](PKGBUILD). See `karuto help record` and `karuto help scroll` for command options.
 - Hyprland isolated-window capture requires a compositor window identifier accepted by `grim -T`. Display and area capture also work on the tested Sway setup. Permissions and capabilities depend on the compositor.
-- Recordings default to native resolution and 30 fps. The MP4 uses the chosen 30, 60 or 120 fps cadence. The compositor and capture hardware determine how often the image can update within that cadence.
-- The recording bar controls system audio, microphone and cursor while a capture is running. It sits above the selection when possible and moves outside the recorded pixels where space allows. In a single-display fullscreen capture, the bar appears at the top center of the recording. Interactive recordings use the software capture path for live cursor control.
 - The shortcut reference and compositor bindings provide keyboard access. In-app global shortcut remapping, AT-SPI scrolling-pane suggestions, preview drag-out and stacked preview cards remain on the port roadmap.
 
 The [backend smoke test](tests/smoke-backend.sh) covers capture and recording on a private compositor. The [overlay smoke test](tests/smoke-wayland.sh) checks the final pixels after interactive selection and verifies the toolbar can sit above a desktop panel.

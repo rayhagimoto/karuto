@@ -1408,6 +1408,13 @@ fn recording_dialog(session: &Session) -> El {
     let foreground = rgb(theme.foreground);
     let muted = rgb(theme.muted);
     let options = &session.recording;
+    let capture_size = session
+        .capture_target()
+        .and_then(|target| crate::backend::recording_size_hint(&target))
+        .map_or_else(
+            || "Native capture size".into(),
+            |(width, height)| format!("{width} × {height} px"),
+        );
     let setting = |name: &'static str, value: bool, action| {
         row()
             .w_full()
@@ -1443,17 +1450,18 @@ fn recording_dialog(session: &Session) -> El {
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(label("Resolution", 13.0, 500.0, foreground))
-                .child(text_button(
-                    if options.native {
-                        "Native"
-                    } else {
-                        "Fit 1080p"
-                    },
-                    theme,
-                    Action::RecordQuality,
-                    false,
-                )),
+                .child(
+                    col()
+                        .gap(2.0)
+                        .child(label("Quality", 13.0, 500.0, foreground))
+                        .child(label(capture_size, 11.0, 450.0, muted)),
+                )
+                .child(
+                    text_button(options.quality.label(), theme, Action::RecordQuality, false)
+                        .key("recording-quality")
+                        .w(108.0)
+                        .help("Cycle recording quality"),
+                ),
         )
         .child(setting(
             "Show pointer",

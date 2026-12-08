@@ -19,7 +19,9 @@ mod recording;
 mod scrolling;
 
 pub use ocr::{TextWord, copy_text, recognize_text};
-pub use recording::{Recording, RecordingControls, RecordingOptions, recording_thumbnail};
+pub use recording::{
+    Recording, RecordingControls, RecordingOptions, recording_size_hint, recording_thumbnail,
+};
 pub use scrolling::{AutomaticScroll, ScrollCapture, automatic_scroll_available};
 
 const MAX_FRAME_BYTES: u64 = 256 * 1024 * 1024;

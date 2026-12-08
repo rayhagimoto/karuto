@@ -173,7 +173,7 @@ pub(super) fn render(session: &Session, full_window: bool, folder: &TextEdit) ->
     let recording = section(theme, "Recording")
         .child(setting(
             theme,
-            "Frame-rate limit",
+            "Frame rate",
             row()
                 .gap(4.0)
                 .child(button(
@@ -197,13 +197,11 @@ pub(super) fn render(session: &Session, full_window: bool, folder: &TextEdit) ->
         ))
         .child(setting(
             theme,
-            "Resolution",
-            button(
-                theme,
-                if record.native { "Native" } else { "1080p" },
-                Action::RecordQuality,
-                false,
-            ),
+            "Quality",
+            button(theme, record.quality.label(), Action::RecordQuality, false)
+                .key("recording-quality")
+                .w(108.0)
+                .help("Cycle recording quality"),
         ))
         .child(setting(
             theme,

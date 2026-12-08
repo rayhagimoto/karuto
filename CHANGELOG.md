@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-## Linux 0.2.0 · 2026-12-07
+## Linux 0.2.0 · 2026-12-08
 
 - Start recordings at native resolution by default and export constant-rate 30, 60, or 120 fps MP4s.
+- Cycle through Balanced, Larger file, Native, and Smaller file recording quality. Balanced is the default.
 - Control system audio, microphone, and cursor from a themed recording bar centered near the selection.
 - Preview screenshots and recordings in the same card, with video thumbnails and a Trash action for saved captures.
 - See keyboard shortcuts on the capture toolbar.
