@@ -9,6 +9,7 @@ use rune::{
     OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec, Phase, Pixels, RunOptions, Tx,
     WindowSpec,
 };
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -956,8 +957,12 @@ fn poll(surface: &mut Surface, _: f64, tx: &mut Tx) -> bool {
         return true;
     }
     if surface.role == Role::Status {
-        if session.status.is_some() {
-            tx.wake_after(Duration::from_secs(1));
+        if let Some(active) = &session.status {
+            tx.wake_after(if active.recording.is_some() {
+                Duration::from_millis(50)
+            } else {
+                Duration::from_secs(1)
+            });
             return true;
         }
         if let Some(expires) = session
@@ -990,6 +995,23 @@ fn poll(surface: &mut Surface, _: f64, tx: &mut Tx) -> bool {
 
 fn act(surface: &mut Surface, action: Action, tx: &mut Tx) {
     let mut session = surface.session.lock().unwrap();
+    if let Some(controls) = session
+        .status
+        .as_ref()
+        .and_then(|active| active.recording.as_ref())
+    {
+        let toggle = match action {
+            Action::RecordCursor => Some(&controls.cursor),
+            Action::RecordMic if controls.has_microphone() => Some(&controls.microphone),
+            Action::RecordAudio if controls.has_system_audio() => Some(&controls.system_audio),
+            _ => None,
+        };
+        if let Some(toggle) = toggle {
+            toggle.fetch_xor(true, Ordering::AcqRel);
+            tx.instant();
+            return;
+        }
+    }
     let was_frozen = session.selection.freeze_display();
     let mut prefs_changed = false;
     match action {

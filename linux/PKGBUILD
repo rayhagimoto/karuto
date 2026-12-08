@@ -1,6 +1,6 @@
 # Build from a complete Karuto checkout with `cd linux && makepkg`.
 pkgname=karuto
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Screenshot, annotation, and screen recording for Wayland'
 arch=('x86_64')
@@ -29,7 +29,9 @@ build() {
 }
 
 check() {
-  "${CARGO_TARGET_DIR:-$srcdir/target}/release/karuto" --help >/dev/null
+  local binary="${CARGO_TARGET_DIR:-$srcdir/target}/release/karuto"
+  "$binary" --help >/dev/null
+  [[ $("$binary" --version) == "karuto $pkgver" ]]
   desktop-file-validate "$startdir/local.karuto.app.desktop"
 }
 

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## Linux 0.2.0 · 2026-12-07
+
+- Start recordings at native resolution by default and export constant-rate 30, 60, or 120 fps MP4s.
+- Control system audio, microphone, and cursor from a themed recording bar centered near the selection.
+- Preview screenshots and recordings in the same card, with video thumbnails and a Trash action for saved captures.
+- See keyboard shortcuts on the capture toolbar.
+
 ## 0.2.0 Alpha 1 · 2026-12-03
 
 ### Recording

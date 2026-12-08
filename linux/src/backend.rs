@@ -19,7 +19,7 @@ mod recording;
 mod scrolling;
 
 pub use ocr::{TextWord, copy_text, recognize_text};
-pub use recording::{Recording, RecordingOptions};
+pub use recording::{Recording, RecordingControls, RecordingOptions, recording_thumbnail};
 pub use scrolling::{AutomaticScroll, ScrollCapture, automatic_scroll_available};
 
 const MAX_FRAME_BYTES: u64 = 256 * 1024 * 1024;
@@ -114,6 +114,62 @@ impl Target {
             Self::Area(display, rect) => capture_area_with_cursor(display, *rect, cursor),
             Self::Display(display) => capture_display_with_cursor(display, cursor, MAX_FRAME_BYTES),
             Self::Window(window) => capture_window_with_cursor(window, cursor),
+        }
+    }
+
+    fn recording_frame(&self, cursor: bool) -> Result<image::RgbImage> {
+        let mut command = Command::new("grim");
+        command.args(["-t", "ppm"]);
+        if cursor {
+            command.arg("-c");
+        }
+        let crop_after_capture = match self {
+            Self::Area(display, area) => {
+                ensure!(
+                    display.rect.contains(*area),
+                    "Choose a nonempty area within one display"
+                );
+                let scale = display.scale.to_string();
+                ensure!(
+                    display.estimated_bytes()? <= MAX_FRAME_BYTES,
+                    "Capture exceeds the available frame budget"
+                );
+                command.args(["-o", &display.name, "-s", &scale]);
+                Some((display, *area))
+            }
+            Self::Display(display) => {
+                ensure!(
+                    display.estimated_bytes()? <= MAX_FRAME_BYTES,
+                    "Capture exceeds the available frame budget"
+                );
+                command.args(["-o", &display.name, "-s", &display.scale.to_string()]);
+                None
+            }
+            Self::Window(window) => {
+                ensure!(
+                    !window.id.is_empty() && window.id.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                    "Isolated window capture requires a Hyprland foreign-toplevel identifier"
+                );
+                command.args(["-T", &window.id]);
+                None
+            }
+        };
+        command.arg("-");
+        let data = bounded_output(command, MAX_FRAME_BYTES + 4096)?;
+        let mut reader = ImageReader::with_format(std::io::Cursor::new(data), ImageFormat::Pnm);
+        let mut limits = Limits::default();
+        limits.max_image_width = Some(MAX_DIMENSION);
+        limits.max_image_height = Some(MAX_DIMENSION);
+        limits.max_alloc = Some(MAX_FRAME_BYTES);
+        reader.limits(limits);
+        let frame = reader
+            .decode()
+            .context("Invalid recording frame returned by grim")?
+            .into_rgb8();
+        if let Some((display, area)) = crop_after_capture {
+            crop(&frame, display.rect, area)
+        } else {
+            Ok(frame)
         }
     }
 }
@@ -218,7 +274,11 @@ impl FrozenDesktop {
     }
 }
 
-fn crop(image: &RgbaImage, display: Rect, rect: Rect) -> Result<RgbaImage> {
+fn crop<P: image::Pixel<Subpixel = u8> + 'static>(
+    image: &image::ImageBuffer<P, Vec<u8>>,
+    display: Rect,
+    rect: Rect,
+) -> Result<image::ImageBuffer<P, Vec<u8>>> {
     ensure!(
         display.contains(rect),
         "Choose a nonempty area within one display"

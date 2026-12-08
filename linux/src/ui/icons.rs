@@ -50,6 +50,30 @@ symbol!(CLOSE, r#"<path d="m6 6 12 12M18 6 6 18"/>"#);
 symbol!(CHECK, r#"<path d="m4.5 12.5 5 5 10-11"/>"#);
 symbol!(CURSOR, r#"<path d="m5 3 13.5 9.5-6.1 1.4-3.2 5.6L5 3Z"/>"#);
 symbol!(
+    CURSOR_OFF,
+    r#"<path d="m4 4 16 16M5 9l4.2 10.5 2-3.5m2-7.3 5.3 3.8-2.5.6"/>"#
+);
+symbol!(
+    MIC,
+    r#"<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 11v1a6 6 0 0 0 12 0v-1m-6 7v3m-3 0h6"/>"#
+);
+symbol!(
+    MIC_OFF,
+    r#"<path d="m4 4 16 16M9 9v3a3 3 0 0 0 3 3m3-4V6a3 3 0 0 0-5.5-1.7M6 11v1a6 6 0 0 0 9 5m3-5v-1m-6 7v3m-3 0h6"/>"#
+);
+symbol!(
+    AUDIO,
+    r#"<path d="M11 5 6 9H3v6h3l5 4V5Zm4 4a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>"#
+);
+symbol!(
+    AUDIO_OFF,
+    r#"<path d="M11 5 6 9H3v6h3l5 4V5Zm5 4 5 6m0-6-5 6"/>"#
+);
+symbol!(
+    STOP,
+    r#"<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none"/>"#
+);
+symbol!(
     PEN,
     r#"<path d="m16.3 3.5 4.2 4.2L9 19.1l-5.5 1.4L5 15l11.3-11.5Zm-2.2 2.2 4.2 4.2"/>"#
 );
@@ -94,6 +118,11 @@ symbol!(
 );
 symbol!(SAVE, r#"<path d="M12 3v13m-4-4 4 4 4-4M5 16v4h14v-4"/>"#);
 symbol!(
-    OPEN,
-    r#"<path d="M13 4h7v7m0-7-9 9m6-1v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h6"/>"#
+    FOLDER,
+    r#"<path d="M3 8a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Z"/>"#
 );
+symbol!(
+    TRASH,
+    r#"<path d="M4 6h16M9 6V4h6v2M6 6l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 10v6m4-6v6"/>"#
+);
+symbol!(PLAY, r#"<path d="m9 5 11 7-11 7V5Z" fill="currentColor"/>"#);

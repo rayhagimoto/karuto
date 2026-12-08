@@ -1,6 +1,6 @@
 [package]
 name = "karuto-linux"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -11,8 +11,10 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "pnm"] }
 karuto_stitcher = { path = "../stitcher" }
+libc = "0.2"
+memmap2 = "0.9"
 rune = { git = "https://github.com/anomalyco/rune", rev = "a691157d73b52354b6d4e7e8c9fb604dd6a4f895", default-features = false, features = ["accessibility", "dbus", "embedded-fonts", "svg", "wayland-csd-title"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

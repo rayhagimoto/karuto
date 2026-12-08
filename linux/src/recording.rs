@@ -1,6 +1,6 @@
 use super::{Display, HyprDisplay, PendingOutput, Rect, Target, bounded_output, hypr_json};
 use anyhow::{Context, Result, ensure};
-use image::{Rgba, RgbaImage, imageops};
+use image::{Rgb, RgbImage, imageops};
 use serde::Deserialize;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -10,6 +10,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+#[path = "recording_audio.rs"]
+mod audio;
+#[path = "recording_frames.rs"]
+mod capture;
+
+use audio::LiveAudio;
+pub use audio::RecordingControls;
 
 #[derive(Debug, Clone)]
 pub struct RecordingOptions {
@@ -24,7 +32,7 @@ impl Default for RecordingOptions {
     fn default() -> Self {
         Self {
             fps: 30,
-            native: false,
+            native: true,
             cursor: true,
             microphone: false,
             system_audio: false,
@@ -43,6 +51,7 @@ pub struct Recording {
     child: Child,
     diagnostics: Option<JoinHandle<Result<Vec<u8>>>>,
     frames: Option<FrameWorker>,
+    audio: Option<LiveAudio>,
     temporary: Option<PendingOutput>,
     destination: PathBuf,
 }
@@ -56,16 +65,7 @@ impl Recording {
     /// Start after the capture chrome has been unmapped. The owner calls
     /// `finish` to finalize and publish the recording, or drops it to discard.
     pub fn start(target: &Target, options: &RecordingOptions, destination: &Path) -> Result<Self> {
-        ensure!(
-            matches!(options.fps, 30 | 60 | 120),
-            "Recording frame rate must be 30, 60 or 120 fps"
-        );
-        ensure!(
-            !destination.exists(),
-            "Output already exists at {}",
-            destination.display()
-        );
-        let temporary = PendingOutput::new(destination)?;
+        let temporary = reserve_recording(options, destination)?;
         if Path::new("/dev/dri").is_dir()
             && let Some(source) = gpu_capture_source(target, options)
             && let Ok(mut child) = gpu_command(&source, options, temporary.path()).spawn()
@@ -77,12 +77,36 @@ impl Recording {
                     child,
                     diagnostics: Some(diagnostics),
                     frames: None,
+                    audio: None,
                     temporary: Some(temporary),
                     destination: destination.to_owned(),
                 });
             }
         }
-        Self::start_software(target.clone(), options.clone(), destination, temporary)
+        Self::start_software(
+            target.clone(),
+            options.clone(),
+            destination,
+            temporary,
+            None,
+        )
+    }
+
+    pub fn start_interactive(
+        target: &Target,
+        options: &RecordingOptions,
+        destination: &Path,
+    ) -> Result<(Self, Arc<RecordingControls>)> {
+        let temporary = reserve_recording(options, destination)?;
+        let controls = Arc::new(RecordingControls::new(options)?);
+        let recording = Self::start_software(
+            target.clone(),
+            options.clone(),
+            destination,
+            temporary,
+            Some(controls.clone()),
+        )?;
+        Ok((recording, controls))
     }
 
     fn start_software(
@@ -90,8 +114,20 @@ impl Recording {
         options: RecordingOptions,
         destination: &Path,
         temporary: PendingOutput,
+        controls: Option<Arc<RecordingControls>>,
     ) -> Result<Self> {
-        let first = target.screenshot(options.cursor)?;
+        let mut native = capture::WaylandFrames::new(&target).ok();
+        let first = if let Some(frames) = &mut native {
+            match frames.next(options.cursor) {
+                Ok(frame) => frame,
+                Err(_) => {
+                    native = None;
+                    target.recording_frame(options.cursor)?
+                }
+            }
+        } else {
+            target.recording_frame(options.cursor)?
+        };
         let (width, height) = first.dimensions();
         let (output_width, output_height) = recording_size(width, height, options.native)?;
         let mut command = Command::new("ffmpeg");
@@ -110,7 +146,7 @@ impl Recording {
             "-f",
             "rawvideo",
             "-pixel_format",
-            "rgba",
+            "rgb24",
             "-video_size",
             &format!("{width}x{height}"),
             "-framerate",
@@ -118,9 +154,13 @@ impl Recording {
             "-i",
             "pipe:0",
         ]);
-        append_audio_input(&mut command, &options)?;
+        let microphone = controls.is_none() && options.microphone;
+        let system_audio = controls.is_none() && options.system_audio;
+        if controls.is_none() {
+            append_audio_input(&mut command, &options)?;
+        }
         command.args(["-map", "0:v:0"]);
-        match (options.microphone, options.system_audio) {
+        match (microphone, system_audio) {
             (true, true) => {
                 command.args([
                     "-filter_complex",
@@ -136,15 +176,23 @@ impl Recording {
                 command.arg("-an");
             }
         }
-        if options.microphone || options.system_audio {
+        if microphone || system_audio {
             command.args(["-c:a", "aac", "-shortest"]);
+        }
+        if (width, height) != (output_width, output_height) {
+            command.args([
+                "-vf",
+                &format!("scale={output_width}:{output_height}:flags=fast_bilinear,setsar=1"),
+            ]);
         }
         command
             .args([
-                "-vf",
-                &format!("scale={output_width}:{output_height}:flags=fast_bilinear,setsar=1"),
+                "-r",
+                &options.fps.to_string(),
                 "-fps_mode",
-                "vfr",
+                "cfr",
+                "-video_track_timescale",
+                "12000",
                 "-pix_fmt",
                 "yuv420p",
                 "-c:v",
@@ -169,6 +217,7 @@ impl Recording {
         let mut input = child.stdin.take().expect("piped FFmpeg input");
         let stop = Arc::new(AtomicBool::new(false));
         let signal = stop.clone();
+        let capture_controls = controls.clone();
         let (ready, started) = mpsc::sync_channel(1);
         let worker = thread::spawn(move || {
             input
@@ -182,12 +231,24 @@ impl Recording {
                 if signal.load(Ordering::Acquire) {
                     break;
                 }
-                let frame = target.screenshot(options.cursor)?;
+                let cursor = capture_controls
+                    .as_ref()
+                    .map_or(options.cursor, |controls| {
+                        controls.cursor.load(Ordering::Acquire)
+                    });
+                let frame = if let Some(frames) = &mut native {
+                    frames.next(cursor)?
+                } else {
+                    target.recording_frame(cursor)?
+                };
                 let frame = fit_frame(frame, width, height)?;
                 input
                     .write_all(frame.as_raw())
                     .context("FFmpeg rejected a recording frame")?;
-                next = (next + period).max(Instant::now());
+                next += period;
+                if next + period < Instant::now() {
+                    next = Instant::now();
+                }
             }
             Ok(())
         });
@@ -195,16 +256,20 @@ impl Recording {
             stop,
             thread: worker,
         });
-        let recording = Self {
+        let mut recording = Self {
             child,
             diagnostics: Some(diagnostics),
             frames,
+            audio: None,
             temporary: Some(temporary),
             destination: destination.to_owned(),
         };
         started
             .recv_timeout(Duration::from_secs(10))
             .context("The recording encoder could not accept its first frame")?;
+        if let Some(controls) = controls {
+            recording.audio = LiveAudio::start(controls, destination.to_owned());
+        }
         Ok(recording)
     }
 
@@ -234,6 +299,9 @@ impl Recording {
                 "Could not signal GPU Screen Recorder to finish"
             );
         }
+        if let Some(audio) = &self.audio {
+            audio.stop();
+        }
         let status = wait_for_exit(&mut self.child)?;
         let diagnostics = self
             .diagnostics
@@ -251,8 +319,13 @@ impl Recording {
                 .join()
                 .map_err(|_| anyhow::anyhow!("Recording frame worker failed"))??;
         }
-        let output = self.temporary.take().context("Recording has no output")?;
+        let mut output = self.temporary.take().context("Recording has no output")?;
         let result = inspect_video(output.path())?;
+        if let Some(audio) = self.audio.take()
+            && let Some(track) = audio.finish()?
+        {
+            output = track.mux(&output, &self.destination, result.duration)?;
+        }
         output.publish(&self.destination)?;
         Ok(result)
     }
@@ -266,6 +339,19 @@ impl Drop for Recording {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+fn reserve_recording(options: &RecordingOptions, destination: &Path) -> Result<PendingOutput> {
+    ensure!(
+        matches!(options.fps, 30 | 60 | 120),
+        "Recording frame rate must be 30, 60 or 120 fps"
+    );
+    ensure!(
+        !destination.exists(),
+        "Output already exists at {}",
+        destination.display()
+    );
+    PendingOutput::new(destination)
 }
 
 fn gpu_capture_source(target: &Target, options: &RecordingOptions) -> Option<String> {
@@ -336,7 +422,7 @@ fn gpu_command(source: &str, options: &RecordingOptions, path: &Path) -> Command
         "-f",
         &options.fps.to_string(),
         "-fm",
-        "vfr",
+        "cfr",
         "-s",
         if options.native { "0x0" } else { "1920x1080" },
         "-cursor",
@@ -427,7 +513,7 @@ fn recording_size(width: u32, height: u32, native: bool) -> Result<(u32, u32)> {
     Ok((width, height))
 }
 
-fn fit_frame(frame: RgbaImage, width: u32, height: u32) -> Result<RgbaImage> {
+fn fit_frame(frame: RgbImage, width: u32, height: u32) -> Result<RgbImage> {
     if frame.dimensions() == (width, height) {
         return Ok(frame);
     }
@@ -445,7 +531,7 @@ fn fit_frame(frame: RgbaImage, width: u32, height: u32) -> Result<RgbaImage> {
         scaled_height,
         imageops::FilterType::Triangle,
     );
-    let mut canvas = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 255]));
+    let mut canvas = RgbImage::from_pixel(width, height, Rgb([0, 0, 0]));
     imageops::overlay(
         &mut canvas,
         &scaled,
@@ -506,6 +592,30 @@ fn inspect_video(path: &Path) -> Result<RecordingResult> {
     })
 }
 
+pub fn recording_thumbnail(path: &Path) -> Result<image::RgbaImage> {
+    let mut command = Command::new("ffmpeg");
+    command
+        .args(["-v", "error", "-nostdin", "-threads", "2", "-i"])
+        .arg(path)
+        .args([
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-filter_threads",
+            "1",
+            "-vf",
+            "scale=w='min(512,iw)':h='min(288,ih)':force_original_aspect_ratio=decrease",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "png",
+            "pipe:1",
+        ]);
+    let bytes = bounded_output(command, 1024 * 1024)?;
+    Ok(image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)?.into_rgba8())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -545,6 +655,7 @@ mod tests {
     fn gsr_region_is_one_global_geometry_argument() {
         let options = RecordingOptions {
             fps: 120,
+            native: false,
             cursor: false,
             microphone: true,
             system_audio: true,
@@ -570,7 +681,7 @@ mod tests {
                 "-f",
                 "120",
                 "-fm",
-                "vfr",
+                "cfr",
                 "-s",
                 "1920x1080",
                 "-cursor",

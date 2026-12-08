@@ -77,7 +77,7 @@ bar test-fixture {
     }
 }
 SWAY
-WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_RENDERER=pixman sway -c "$staging/sway.conf" > "$sway_log" 2>&1 &
+WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_RENDERER=${WLR_RENDERER:-pixman} sway -c "$staging/sway.conf" > "$sway_log" 2>&1 &
 compositor=$!
 shopt -s nullglob
 for _ in {1..100}; do

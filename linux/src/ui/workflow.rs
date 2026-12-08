@@ -1,5 +1,5 @@
 use super::{Action, HiddenPickers, Point, Rect, Session, Surface, target_rect};
-use crate::backend::{self, Display, Target};
+use crate::backend::{self, Display, RecordingControls, Target};
 use crate::model::{Mark, Mode, Preferences, Region};
 use anyhow::{Context, Result, bail};
 use image::RgbaImage;
@@ -38,9 +38,10 @@ pub(super) struct Request {
 
 pub(super) struct Active {
     pub area: Rect,
-    pub mode: Mode,
     pub time: Instant,
     pub height: u32,
+    pub recording: Option<Arc<RecordingControls>>,
+    isolated_window: bool,
     stop: Arc<AtomicU8>,
 }
 
@@ -79,6 +80,11 @@ impl Artifact {
     pub fn hover(&mut self, hovering: bool) {
         self.hovering = hovering;
         self.refresh_expiry();
+    }
+
+    pub fn file_bytes(&self) -> Option<u64> {
+        let metadata = self.meta.path.metadata().ok()?;
+        metadata.is_file().then(|| metadata.len())
     }
 
     fn refresh_expiry(&mut self) {
@@ -441,11 +447,21 @@ fn run_active(surface: &Surface, request: &Request) -> Result<Option<Artifact>> 
         "png"
     };
     let path = destination_path(&request.preferences.save_folder, extension)?;
+    let recording = if request.mode == Mode::Record {
+        Some(backend::Recording::start_interactive(
+            &request.target,
+            &request.recording,
+            &path,
+        )?)
+    } else {
+        None
+    };
     surface.session.lock().unwrap().status = Some(Active {
         area,
-        mode: request.mode,
         time: Instant::now(),
         height: 0,
+        recording: recording.as_ref().map(|(_, controls)| controls.clone()),
+        isolated_window: matches!(&request.target, Target::Window(_)),
         stop: stop.clone(),
     });
     if control_space(&surface.session.lock().unwrap()).is_some() {
@@ -453,8 +469,7 @@ fn run_active(surface: &Surface, request: &Request) -> Result<Option<Artifact>> 
     } else {
         eprintln!("karuto: run `karuto stop` to finish the active capture");
     }
-    let meta = if request.mode == Mode::Record {
-        let mut recording = backend::Recording::start(&request.target, &request.recording, &path)?;
+    let meta = if let Some((mut recording, _)) = recording {
         while stop.load(Ordering::Acquire) == 0 && recording.is_running()? {
             control.receive(&stop);
         }
@@ -524,7 +539,7 @@ fn run_active(surface: &Surface, request: &Request) -> Result<Option<Artifact>> 
             saved: true,
         }
     };
-    let mut artifact = load_artifact(meta)?;
+    let mut artifact = load_artifact(meta, request.preferences.preview)?;
     if let Err(error) = publish_last(&artifact.meta) {
         artifact.error = Some(format!("Could not remember the capture: {error:#}"));
     }
@@ -547,6 +562,9 @@ fn update_height(surface: &Surface, height: u32) {
 
 fn control_space(session: &Session) -> Option<(String, Rect)> {
     let active = session.status.as_ref()?;
+    if active.recording.is_some() {
+        return recording_control_space(session, active);
+    }
     let (width, height) = super::view::CONTROL_SIZE;
     for display in &session.desktop.as_ref()?.displays {
         let bounds = super::rect(display.rect);
@@ -593,11 +611,87 @@ fn control_space(session: &Session) -> Option<(String, Rect)> {
     None
 }
 
+fn recording_control_space(session: &Session, active: &Active) -> Option<(String, Rect)> {
+    let (width, height) = super::view::RECORDING_CONTROL_SIZE;
+    let margin = 12.0;
+    let gap = 2.0;
+    let available = session.desktop.as_ref()?.displays.iter().filter(|display| {
+        display.rect.width as f32 >= width + 2.0 * margin
+            && display.rect.height as f32 >= height + 2.0 * margin
+            && session
+                .output_targets
+                .iter()
+                .any(|(name, _)| name == &display.name)
+    });
+    let display = available.clone().max_by(|a, b| {
+        let overlap = |display: &Display| {
+            super::rect(display.rect)
+                .intersection(active.area)
+                .map_or(0.0, |overlap| overlap.width * overlap.height)
+        };
+        overlap(a).total_cmp(&overlap(b))
+    })?;
+    let bounds = super::rect(display.rect);
+    let safe_bounds = Rect::new(
+        bounds.x + margin,
+        bounds.y + margin,
+        bounds.width - 2.0 * margin,
+        bounds.height - 2.0 * margin,
+    );
+    let area = active.area.intersection(bounds).unwrap_or(active.area);
+    let x = area.center().x - width / 2.0;
+    let above = Rect::new(x, area.y - height - gap, width, height);
+    let local = |display: &Display, position: Rect| {
+        (
+            display.name.clone(),
+            Rect::new(
+                position.x - display.rect.x as f32,
+                position.y - display.rect.y as f32,
+                width,
+                height,
+            ),
+        )
+    };
+    let fallback =
+        Rect::new(x, area.y + margin, width, height).moved(Point::default(), safe_bounds);
+    if active.isolated_window {
+        return Some(local(display, above.moved(Point::default(), safe_bounds)));
+    }
+    let nearby = [
+        above,
+        Rect::new(x, area.bottom() + gap, width, height),
+        Rect::new(area.x - width - gap, area.y, width, height),
+        Rect::new(area.right() + gap, area.y, width, height),
+    ];
+    let distance = |position: Rect| (position.x - above.x).hypot(position.y - above.y);
+    if let Some(position) = nearby
+        .into_iter()
+        .map(|position| position.moved(Point::default(), safe_bounds))
+        .filter(|position| position.intersection(active.area).is_none())
+        .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+    {
+        return Some(local(display, position));
+    }
+    for other in available.filter(|other| other.name != display.name) {
+        let bounds = super::rect(other.rect);
+        let position = Rect::new(
+            bounds.center().x - width / 2.0,
+            bounds.y + margin,
+            width,
+            height,
+        );
+        if position.intersection(active.area).is_none() {
+            return Some(local(other, position));
+        }
+    }
+    Some(local(display, fallback))
+}
+
 pub(super) fn status_placement(session: &Session) -> (String, f32, f32, f32, f32) {
     if let Some((name, pos)) = control_space(session) {
         return (name, pos.x, pos.y, pos.width, pos.height);
     }
-    let (width, height) = super::view::STATUS_SIZE;
+    let (width, height) = super::view::preview_size(session.artifact.as_ref());
     let name = session.toolbar_display.clone();
     let screen = session
         .desktop
@@ -666,17 +760,25 @@ fn thumbnail(image: RgbaImage) -> Pixels {
     let thumb = image::DynamicImage::ImageRgba8(image)
         .thumbnail(512, 288)
         .into_rgba8();
-    Pixels::from_rgba(thumb.width(), thumb.height(), thumb.into_raw())
+    thumbnail_pixels(thumb)
 }
 
-fn load_artifact(meta: ArtifactMeta) -> Result<Artifact> {
+fn thumbnail_pixels(image: RgbaImage) -> Pixels {
+    Pixels::from_rgba(image.width(), image.height(), image.into_raw())
+}
+
+fn load_artifact(meta: ArtifactMeta, with_preview: bool) -> Result<Artifact> {
     if !meta.path.is_file() {
         bail!("The capture file is no longer available");
     }
-    let thumbnail = if meta.duration.is_none() {
+    let thumbnail = if !with_preview {
+        None
+    } else if meta.duration.is_none() {
         read_png(&meta.path).ok().map(thumbnail)
     } else {
-        None
+        backend::recording_thumbnail(&meta.path)
+            .ok()
+            .map(thumbnail_pixels)
     };
     let lease = lease_temp_file(&meta)?;
     let mut artifact = Artifact::new(meta, thumbnail);
@@ -711,7 +813,30 @@ pub(super) fn restore_last() -> Result<Artifact> {
     let dir = runtime_dir()?;
     let lock = lock_file("latest.lock")?;
     lock.lock()?;
-    load_artifact(read_last(&dir)?)
+    load_artifact(read_last(&dir)?, true)
+}
+
+fn trash_artifact(meta: &ArtifactMeta) -> Result<()> {
+    let dir = runtime_dir()?;
+    let lock = lock_file("latest.lock")?;
+    lock.lock()?;
+    if !meta.saved && meta.path.parent() == Some(dir.as_path()) {
+        fs::remove_file(&meta.path).context("Could not discard the unsaved capture")?;
+    } else {
+        let status = Command::new("gio")
+            .args(["trash", "--"])
+            .arg(&meta.path)
+            .status()
+            .context("Could not open the system Trash")?;
+        if !status.success() {
+            bail!("Could not move the capture to Trash");
+        }
+    }
+    if read_last(&dir).is_ok_and(|latest| latest.path == meta.path) {
+        fs::remove_file(dir.join("latest.json"))
+            .context("The capture was removed, but its preview could not be cleared")?;
+    }
+    Ok(())
 }
 
 fn read_last(dir: &Path) -> Result<ArtifactMeta> {
@@ -791,6 +916,10 @@ fn atomic_json(path: &Path, name: &str, data: &impl Serialize) -> Result<()> {
 }
 
 pub(super) fn artifact_action(surface: Surface, action: Action) {
+    let exclusive = matches!(
+        action,
+        Action::CopyResult | Action::SaveResult | Action::TrashResult
+    );
     let (meta, folder) = {
         let mut session = surface.session.lock().unwrap();
         let folder = session.selection.preferences.save_folder.clone();
@@ -800,15 +929,13 @@ pub(super) fn artifact_action(surface: Surface, action: Action) {
         if artifact.busy || artifact.meta.path.as_os_str().is_empty() {
             return;
         }
-        if matches!(
-            action,
-            Action::CopyResult | Action::SaveResult | Action::TrashResult
-        ) && (artifact.meta.duration.is_some()
-            || (matches!(action, Action::SaveResult) && artifact.meta.saved))
+        if matches!(action, Action::CopyResult | Action::SaveResult)
+            && (artifact.meta.duration.is_some()
+                || (matches!(action, Action::SaveResult) && artifact.meta.saved))
         {
             return;
         }
-        artifact.busy = true;
+        artifact.busy = exclusive;
         artifact.refresh_expiry();
         (artifact.meta.clone(), folder)
     };
@@ -849,22 +976,36 @@ pub(super) fn artifact_action(surface: Surface, action: Action) {
                     }
                 }
                 Action::TrashResult => {
-                    let status = Command::new("gio").arg("trash").arg(&meta.path).status()?;
-                    if !status.success() {
-                        bail!("Could not move the capture to Trash");
-                    }
-                    surface.quit();
+                    trash_artifact(&meta)?;
                 }
                 _ => (),
             }
             Ok(())
         })();
-        if let Some(artifact) = &mut surface.session.lock().unwrap().artifact {
-            artifact.busy = false;
-            artifact.error = result.err().map(|error| format!("{error:#}"));
-            artifact.refresh_expiry();
+        if matches!(action, Action::TrashResult) && result.is_ok() {
+            surface.quit();
+            return;
         }
-        surface.redraw();
+        let failed = result.is_err();
+        let resized = {
+            let mut session = surface.session.lock().unwrap();
+            if let Some(artifact) = &mut session.artifact
+                && (exclusive || (!artifact.busy && artifact.meta.path == meta.path && failed))
+            {
+                let resized = artifact.error.is_some() != failed;
+                artifact.busy = false;
+                artifact.error = result.err().map(|error| format!("{error:#}"));
+                artifact.refresh_expiry();
+                resized
+            } else {
+                false
+            }
+        };
+        if resized {
+            surface.show_status();
+        } else {
+            surface.redraw();
+        }
     });
 }
 

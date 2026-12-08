@@ -41,7 +41,7 @@ trap cleanup EXIT
 cat > "$staging/sway.conf" <<'SWAY'
 xwayland disable
 seat seat0 fallback true
-output HEADLESS-1 mode 800x600 position 0 0 scale 1 bg #252c36 solid_color
+output HEADLESS-1 mode --custom 800x600@144Hz position 0 0 scale 1 bg #252c36 solid_color
 output HEADLESS-2 mode 1200x900 position -600 0 scale 1.5 transform 90 bg #2053a2 solid_color
 SWAY
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_RENDERER=pixman sway -c "$staging/sway.conf" > "$staging/sway.log" 2>&1 &
@@ -185,6 +185,55 @@ assert all(abs(a - b) <= 6 for a, b in zip(frames[-3:], (41, 148, 100))), frames
 PY
 
 sway_command 'focus output HEADLESS-1'
+GTK_A11Y=none python3 "$script_dir/recording-motion.py" > "$staging/motion.log" 2>&1 &
+document=$!
+for _ in {1..100}; do
+  if swaymsg -r -t get_tree | jq -e '
+    any(.. | objects; .app_id == "local.karuto.MotionFixture" and .fullscreen_mode == 1)
+  ' >/dev/null; then break; fi
+  kill -0 "$document"
+  sleep 0.05
+done
+swaymsg -r -t get_outputs | jq -e '
+  any(.[]; .name == "HEADLESS-1" and .current_mode.refresh == 144000)
+' >/dev/null
+for fps in 30 60 120; do
+  video="$staging/recording-${fps}.mp4"
+  "$binary" record --area HEADLESS-1 10 20 120 100 --duration 3 --fps "$fps" --no-cursor --output "$video"
+  ffprobe -v error -select_streams v:0 -show_packets -show_streams -of json "$video" > "$staging/rate-${fps}.json"
+  ffmpeg -v error -i "$video" -vf crop=96:40:10:20 -fps_mode passthrough -pix_fmt gray -f rawvideo "$staging/motion-${fps}.gray"
+  python3 - "$fps" "$staging/rate-${fps}.json" "$staging/motion-${fps}.gray" <<'PY'
+from fractions import Fraction
+import json
+from pathlib import Path
+import sys
+
+fps = int(sys.argv[1])
+metadata = json.loads(Path(sys.argv[2]).read_text())
+stream = metadata["streams"][0]
+assert Fraction(stream["avg_frame_rate"]) == Fraction(stream["r_frame_rate"]) == fps, stream
+assert (stream["width"], stream["height"]) == (120, 100), stream
+pts = sorted(int(packet["pts"]) for packet in metadata["packets"])
+time_base = Fraction(stream["time_base"])
+assert all((end - start) * time_base == Fraction(1, fps) for start, end in zip(pts, pts[1:])), pts
+assert abs(len(pts) / fps - 3) < 0.2, len(pts)
+
+# Decode the bits painted by the fixture so repeated images do not pass as fresh frames.
+raw = Path(sys.argv[3]).read_bytes()
+frame_bytes = 96 * 40
+assert len(raw) == len(pts) * frame_bytes, (len(raw), len(pts))
+ids = {
+    tuple(raw[start + 8 * 96 + x] > 128 for x in range(4, 96, 8))
+    for start in range(0, len(raw), frame_bytes)
+}
+print(f"{fps} fps: {len(ids)} distinct source frames across {len(pts)} decoded frames")
+assert len(ids) >= len(pts) * 0.95, (fps, len(ids), len(pts))
+PY
+done
+kill "$document"
+wait "$document" 2>/dev/null || :
+document=
+
 python3 "$script_dir/scroll-fixture.py" > "$staging/document.log" 2>&1 &
 document=$!
 wait_for_background HEADLESS-1 'srgb(250,13,185)'

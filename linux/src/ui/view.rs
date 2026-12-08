@@ -9,10 +9,16 @@ use crate::model::{
 };
 use rune::{Color, Cursor, Cx, El, Icon, Phase, SurfaceFit, TextStyle, col, el, icon, row, text};
 use std::time::Instant;
-use workflow::Destination;
+use workflow::{Artifact, Destination};
 
-pub(super) const STATUS_SIZE: (f32, f32) = (342.0, 272.0);
+pub(super) const STATUS_SIZE: (f32, f32) = (352.0, 280.0);
+const PREVIEW_PADDING: f32 = 16.0;
 pub(super) const CONTROL_SIZE: (f32, f32) = (302.0, 104.0);
+const RECORDING_CONTROL_PADDING: f32 = 16.0;
+pub(super) const RECORDING_CONTROL_SIZE: (f32, f32) = (
+    252.0 + RECORDING_CONTROL_PADDING * 2.0,
+    52.0 + RECORDING_CONTROL_PADDING * 2.0,
+);
 
 pub(super) fn render(surface: &Surface, _: &mut Cx<Surface>) -> El {
     let session = surface.session.lock().unwrap();
@@ -721,6 +727,25 @@ fn icon_control(
         .label(control.title)
         .disabled(!control.enabled)
         .child(icon(control.glyph, size).color(fg));
+    let shortcut = match control.action {
+        Action::Region(Region::Area) => Some("1"),
+        Action::Region(Region::Fullscreen) => Some("2"),
+        Action::Region(Region::Window) => Some("3"),
+        Action::Region(Region::Scrolling) => Some("4"),
+        Action::Cancel => Some("esc"),
+        _ => None,
+    };
+    if let Some(shortcut) = shortcut {
+        button = button.child(
+            label(
+                shortcut,
+                height * 0.20,
+                550.0,
+                rgb(theme.foreground).alpha(if control.enabled { 0.55 } else { 0.25 }),
+            )
+            .pin(Some(width * 0.10), Some(height * 0.04), None, None),
+        );
+    }
     if control.selected {
         button = button.fill(rgb(theme.selected));
     }
@@ -1493,28 +1518,131 @@ fn scrolling_dialog(session: &Session) -> El {
         .child(actions.child(text_button("Scroll Manually", theme, Action::StartScrolling(false), true)))
 }
 
+fn recording_status(
+    theme: Theme,
+    time: std::time::Duration,
+    controls: &crate::backend::RecordingControls,
+) -> El {
+    use std::sync::atomic::Ordering;
+    let pulse = (1.0 - (time.as_secs_f32() * std::f32::consts::TAU / 2.8).cos()) / 2.0;
+    let red = rgb([255, 85, 98]);
+    let seconds = time.as_secs();
+    let elapsed = if seconds < 3600 {
+        format!("{:02}:{:02}", seconds / 60, seconds % 60)
+    } else {
+        format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    };
+    let toggle = |title, on, available, glyph, off_glyph, action| {
+        icon_control(
+            Control {
+                title,
+                glyph: if on { glyph } else { off_glyph },
+                action,
+                selected: on,
+                enabled: available,
+            },
+            theme,
+            31.0,
+            34.0,
+            18.0,
+            false,
+        )
+        .role("checkbox")
+        .checked(on)
+    };
+    let divider = || el().size(1.0, 24.0).fill(rgb(theme.border));
+    let stop = icon_control(
+        Control {
+            title: "Stop recording",
+            glyph: &icons::STOP,
+            action: Action::Stop,
+            selected: true,
+            enabled: true,
+        },
+        theme,
+        33.0,
+        34.0,
+        20.0,
+        false,
+    );
+    let bar = panel(
+        row()
+            .key("recording-status")
+            .role("toolbar")
+            .label("Recording controls")
+            .w_full()
+            .h_full()
+            .hit()
+            .px(9.0)
+            .gap(7.0)
+            .items_center()
+            .child(
+                el().size(22.0, 30.0).center().label("Recording").child(
+                    el().size(11.0, 11.0)
+                        .radius(6.0)
+                        .fill(red.alpha(0.82 + 0.18 * pulse))
+                        .shadow(0.0, 4.0 + 8.0 * pulse, red.alpha(0.28 + 0.44 * pulse)),
+                ),
+            )
+            .child(label(elapsed, 11.5, 600.0, rgb(theme.foreground)).grow(1.0))
+            .child(divider())
+            .child(
+                row()
+                    .gap(2.0)
+                    .items_center()
+                    .child(toggle(
+                        "System audio",
+                        controls.system_audio.load(Ordering::Acquire),
+                        controls.has_system_audio(),
+                        &icons::AUDIO,
+                        &icons::AUDIO_OFF,
+                        Action::RecordAudio,
+                    ))
+                    .child(toggle(
+                        "Microphone",
+                        controls.microphone.load(Ordering::Acquire),
+                        controls.has_microphone(),
+                        &icons::MIC,
+                        &icons::MIC_OFF,
+                        Action::RecordMic,
+                    ))
+                    .child(toggle(
+                        "Mouse cursor",
+                        controls.cursor.load(Ordering::Acquire),
+                        true,
+                        &icons::CURSOR,
+                        &icons::CURSOR_OFF,
+                        Action::RecordCursor,
+                    )),
+            )
+            .child(divider())
+            .child(stop),
+        theme,
+        17.0,
+    );
+    el().w_full()
+        .h_full()
+        .padding(RECORDING_CONTROL_PADDING)
+        .child(bar)
+}
+
 fn status(session: &Session) -> El {
     let theme = session.theme;
     let foreground = rgb(theme.foreground);
     let muted = rgb(theme.muted);
     if let Some(active) = &session.status {
-        let seconds = active.time.elapsed().as_secs();
-        let (title, detail, action_label) = if active.mode == Mode::Record {
-            (
-                "Recording",
-                format!("{:02}:{:02}", seconds / 60, seconds % 60),
-                "Stop",
-            )
+        if let Some(controls) = &active.recording {
+            return recording_status(theme, active.time.elapsed(), controls);
+        }
+        let detail = if active.height == 0 {
+            "Scroll the selected pane".into()
         } else {
-            (
-                "Scrolling capture",
-                if active.height == 0 {
-                    "Scroll the selected pane".into()
-                } else {
-                    format!("{} px stitched", active.height)
-                },
-                "Finish",
-            )
+            format!("{} px stitched", active.height)
         };
         let root = col()
             .key("capture-status")
@@ -1532,14 +1660,8 @@ fn status(session: &Session) -> El {
                         row()
                             .gap(7.0)
                             .items_center()
-                            .child(el().size(7.0, 7.0).radius(4.0).fill(
-                                if active.mode == Mode::Record {
-                                    rgb([241, 84, 94])
-                                } else {
-                                    rgb(theme.accent)
-                                },
-                            ))
-                            .child(label(title, 14.0, 650.0, foreground)),
+                            .child(el().size(7.0, 7.0).radius(4.0).fill(rgb(theme.accent)))
+                            .child(label("Scrolling capture", 14.0, 650.0, foreground)),
                     )
                     .child(label(detail, 11.5, 500.0, muted)),
             )
@@ -1549,37 +1671,80 @@ fn status(session: &Session) -> El {
                     .justify_end()
                     .gap(7.0)
                     .child(text_button("Discard", theme, Action::Discard, false))
-                    .child(text_button(action_label, theme, Action::Stop, true)),
+                    .child(text_button("Finish", theme, Action::Stop, true)),
             );
         return panel(root, theme, 12.0);
     }
-    let Some(artifact) = &session.artifact else {
-        return el().w_full().h_full();
+    session.artifact.as_ref().map_or_else(
+        || el().w_full().h_full(),
+        |artifact| capture_preview(artifact, theme),
+    )
+}
+
+pub(super) fn preview_size(artifact: Option<&Artifact>) -> (f32, f32) {
+    let Some(artifact) = artifact else {
+        return STATUS_SIZE;
     };
-    let control = |title, glyph, action| {
+    let height = if artifact.thumbnail.is_some() {
+        STATUS_SIZE.1
+    } else {
+        154.0
+    };
+    let error_space = if artifact.error.is_some() && !artifact.meta.path.as_os_str().is_empty() {
+        54.0
+    } else {
+        0.0
+    };
+    (STATUS_SIZE.0, height + error_space)
+}
+
+fn capture_preview(artifact: &Artifact, theme: Theme) -> El {
+    let foreground = rgb(theme.foreground);
+    let muted = rgb(theme.muted);
+    let video = artifact.meta.duration.is_some();
+    let file_bytes = artifact.file_bytes();
+    let can_open = !artifact.busy && file_bytes.is_some_and(|bytes| bytes > 0);
+    let open_label = if video { "Play" } else { "Open" };
+    let control = |title, glyph, action, enabled| {
         icon_control(
             Control {
                 title,
                 glyph,
                 action,
                 selected: false,
-                enabled: !artifact.busy || matches!(action, Action::Dismiss),
+                enabled,
             },
             theme,
-            31.0,
-            30.0,
-            16.0,
+            32.0,
+            32.0,
+            17.0,
             false,
         )
     };
-    let close = control("Dismiss", &icons::CLOSE, Action::Dismiss);
+    let has_path = !artifact.meta.path.as_os_str().is_empty();
+    let size = match file_bytes {
+        Some(0) => "Empty file".into(),
+        Some(bytes) if bytes >= 1024 * 1024 => {
+            format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+        }
+        Some(bytes) => format!("{} KiB", bytes.div_ceil(1024)),
+        None => "File unavailable".into(),
+    };
+    let mut detail = format!(
+        "{} × {}  ·  {size}",
+        artifact.meta.width, artifact.meta.height
+    );
+    if let Some(duration) = artifact.meta.duration {
+        detail.push_str(&format!("  ·  {duration:.1} s"));
+    }
+    let close = control("Dismiss preview", &icons::CLOSE, Action::Dismiss, true);
     let mut root = col()
         .key("capture-result")
         .w_full()
         .h_full()
         .hit()
-        .padding(11.0)
-        .gap(9.0)
+        .padding(12.0)
+        .gap(8.0)
         .on_hover_change(|s: &mut Surface, hovering, tx| {
             if let Some(artifact) = &mut s.session.lock().unwrap().artifact {
                 artifact.hover(hovering);
@@ -1593,67 +1758,99 @@ fn status(session: &Session) -> El {
                 .w_full()
                 .justify_between()
                 .items_center()
-                .child(label(artifact.meta.kind.clone(), 14.0, 650.0, foreground))
+                .child(
+                    col()
+                        .gap(3.0)
+                        .child(label(artifact.meta.kind.clone(), 14.0, 650.0, foreground))
+                        .children(has_path.then(|| label(detail, 11.0, 500.0, muted))),
+                )
                 .child(close),
         );
     if let Some(thumb) = &artifact.thumbnail {
-        root = root.child(
-            el().w_full()
-                .h(142.0)
-                .radius(8.0)
-                .fill(rgb(theme.foreground).alpha(0.07))
-                .pixels_fit(thumb, SurfaceFit::Fit)
+        let mut preview = el()
+            .key("capture-thumbnail")
+            .w_full()
+            .h(140.0)
+            .radius(9.0)
+            .clip_rounded(9.0)
+            .fill(Color::BLACK.alpha(0.22))
+            .pixels_fit(thumb, SurfaceFit::Fit)
+            .children(video.then(|| {
+                el().w_full().h_full().center().child(
+                    el().size(38.0, 38.0)
+                        .center()
+                        .radius(19.0)
+                        .fill(Color::BLACK.alpha(0.62))
+                        .child(icon(&icons::PLAY, 20.0).color(Color::WHITE)),
+                )
+            }));
+        if can_open {
+            preview = preview
                 .hit()
                 .cursor(Cursor::Pointer)
-                .label("Open image")
-                .disabled(artifact.busy)
-                .on_press_tx(|s: &mut Surface, tx| act(s, Action::OpenResult, tx)),
-        );
+                .role("button")
+                .label(if video {
+                    "Play recording"
+                } else {
+                    "Open image"
+                })
+                .on_press_tx(|s: &mut Surface, tx| act(s, Action::OpenResult, tx));
+        }
+        root = root.child(preview);
+    } else if has_path && file_bytes.is_some_and(|bytes| bytes > 0) {
+        root = root.child(label("Preview unavailable", 11.0, 500.0, muted));
     }
     if let Some(error) = &artifact.error {
         root = root.child(label(error.clone(), 11.0, 500.0, rgb([237, 122, 128])).wrap());
     }
-    if artifact.meta.path.as_os_str().is_empty() {
-        return panel(root, theme, 14.0);
-    }
-    let bytes = artifact
-        .meta
-        .path
-        .metadata()
-        .map(|meta| meta.len())
-        .unwrap_or_default();
-    let size = if bytes >= 1024 * 1024 {
-        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
-    } else {
-        format!("{} KiB", bytes.div_ceil(1024))
-    };
-    let mut detail = format!(
-        "{} × {}  ·  {size}",
-        artifact.meta.width, artifact.meta.height
-    );
-    if let Some(duration) = artifact.meta.duration {
-        detail.push_str(&format!("  ·  {duration:.1} s"));
-    }
-    let mut actions = row()
-        .gap(3.0)
-        .items_center()
-        .child(control("Open", &icons::OPEN, Action::OpenResult))
-        .child(control(
-            "Show in folder",
-            &icons::WINDOW,
-            Action::RevealResult,
-        ));
-    if artifact.meta.duration.is_none() {
-        actions = actions.child(control("Copy image", &icons::COPY, Action::CopyResult));
-        if !artifact.meta.saved {
-            actions = actions.child(control(
-                "Save to capture folder",
-                &icons::SAVE,
-                Action::SaveResult,
+    if has_path {
+        let mut actions = row()
+            .gap(3.0)
+            .items_center()
+            .child(text_button(open_label, theme, Action::OpenResult, true).disabled(!can_open))
+            .child(control(
+                "Show in folder",
+                &icons::FOLDER,
+                Action::RevealResult,
+                !artifact.busy,
             ));
+        if !video {
+            actions = actions.child(control(
+                "Copy image",
+                &icons::COPY,
+                Action::CopyResult,
+                can_open,
+            ));
+            if !artifact.meta.saved {
+                actions = actions.child(control(
+                    "Save to capture folder",
+                    &icons::SAVE,
+                    Action::SaveResult,
+                    can_open,
+                ));
+            }
         }
-        actions = actions.child(control("Move to Trash", &icons::CLOSE, Action::TrashResult));
+        let trash_label = if artifact.meta.saved {
+            "Move to Trash"
+        } else {
+            "Discard unsaved capture"
+        };
+        root = root.child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(actions)
+                .child(control(
+                    trash_label,
+                    &icons::TRASH,
+                    Action::TrashResult,
+                    !artifact.busy && file_bytes.is_some(),
+                )),
+        );
     }
-    root = root.child(label(detail, 11.0, 500.0, muted)).child(actions);
-    panel(root, theme, 14.0)
+    el().w_full()
+        .h_full()
+        .padding(PREVIEW_PADDING)
+        .child(panel(root, theme, 16.0))
 }

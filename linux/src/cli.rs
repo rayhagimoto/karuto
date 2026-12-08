@@ -19,6 +19,7 @@ const HELP: &str = "Usage: karuto COMMAND [OPTIONS]
   settings            Open settings
   shortcuts           Open the keyboard shortcut reference
   about               Open information about Karuto
+  --version           Print the installed version
   permissions         Report capture capabilities
   list displays       List connected displays and their bounds
   list windows        List visible windows and their bounds
@@ -39,6 +40,10 @@ pub fn run(args: Vec<String>) -> ExitCode {
     };
     let result = match command.as_str() {
         "--help" | "-h" => help(&[]),
+        "--version" | "-V" if arguments.is_empty() => {
+            println!("karuto {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         "help" => help(arguments),
         command if arguments == ["--help"] || arguments == ["-h"] => help(&[command.to_string()]),
         _ => dispatch(command, arguments),
@@ -107,7 +112,7 @@ fn help(args: &[String]) -> Result<Option<Value>> {
         [] => HELP.to_string(),
         [command] => match command.as_str() {
             "screenshot" => format!("Usage: karuto screenshot TARGET --output PATH [--cursor] [--no-shadow]\n{TARGET_HELP}"),
-            "record" => format!("Usage: karuto record TARGET --output PATH --duration SECONDS [--fps 30|60|120] [--native] [--system-audio] [--microphone] [--no-cursor]\n{TARGET_HELP}"),
+            "record" => format!("Usage: karuto record TARGET --output PATH --duration SECONDS [--fps 30|60|120] [--native|--fit-1080p] [--system-audio] [--microphone] [--no-cursor]\nRecords at native resolution by default.\n{TARGET_HELP}"),
             "scroll" => "Usage: karuto scroll --area DISPLAY X Y WIDTH HEIGHT --output PATH [--duration SECONDS] [--manual]\nFor automatic scrolling, leave the pointer over the pane. For manual scrolling, specify duration and scroll slowly. Duration must be 1–120 seconds.".into(),
             "scroll-region" => "Usage: karuto scroll-region --window ID --point X Y".into(),
             "ocr" => format!("Usage: karuto ocr TARGET\n{TARGET_HELP}"),
@@ -214,6 +219,7 @@ fn parse(command: &str, args: &[String]) -> Result<Request> {
     let mut output = None;
     let mut duration = None;
     let mut fps = None;
+    let mut native = None;
     let mut recording = RecordingOptions::default();
     let mut cursor = false;
     let mut manual = false;
@@ -279,7 +285,10 @@ fn parse(command: &str, args: &[String]) -> Result<Request> {
                 fps = Some(rate);
             }
             "--no-cursor" if command == "record" => recording.cursor = false,
-            "--native" if command == "record" => recording.native = true,
+            "--native" | "--fit-1080p" if command == "record" => {
+                arguments(native.is_none(), "Specify at most one recording resolution")?;
+                native = Some(flag == "--native");
+            }
             "--microphone" if command == "record" => recording.microphone = true,
             "--system-audio" if command == "record" => recording.system_audio = true,
             "--cursor" if command == "screenshot" => cursor = true,
@@ -308,6 +317,7 @@ fn parse(command: &str, args: &[String]) -> Result<Request> {
         "Manual scrolling requires --duration",
     )?;
     recording.fps = fps.unwrap_or(recording.fps);
+    recording.native = native.unwrap_or(recording.native);
     Ok(Request {
         target,
         output,

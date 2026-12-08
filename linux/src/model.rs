@@ -295,7 +295,7 @@ impl Default for RecordingPreferences {
     fn default() -> Self {
         Self {
             fps: 30,
-            native: false,
+            native: true,
             cursor: true,
             microphone: false,
             system_audio: false,
