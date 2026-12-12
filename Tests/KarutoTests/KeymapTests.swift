@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Testing
 @testable import Karuto
 
@@ -59,6 +60,28 @@ struct KeymapTests {
         #expect(fixture.settings.keymap.binding(for: .selectLastArea) == nil)
         #expect(fixture.settings.keymap.binding(for: .areaMode) == recall)
         #expect(fixture.settings.keymap.binding(for: .undoAnnotation) == ShortcutAction.undoAnnotation.defaultBinding)
+    }
+
+    @Test func numberKeysSelectOverlayRegionsAndRespectExistingAssignments() throws {
+        let fixture = Fixture()
+        let keys: [(Int, ShortcutAction)] = [
+            (kVK_ANSI_1, .areaMode), (kVK_ANSI_2, .fullscreenMode),
+            (kVK_ANSI_3, .windowMode), (kVK_ANSI_4, .scrollingMode)
+        ]
+        let defaults = try fixture.settings.keymap.validated()
+        for (key, action) in keys {
+            let binding = ShortcutBinding(keyCode: UInt16(key), modifiers: [])
+            #expect(defaults.action(for: binding, in: .overlay) == action)
+            #expect(defaults.action(for: binding, in: .global) == nil)
+        }
+        let one = ShortcutBinding(keyCode: UInt16(kVK_ANSI_1), modifiers: [])
+        let existing = defaults.setting(one, for: .toggleInstantCapture).setting(nil, for: .scrollingMode)
+        fixture.defaults.set(try JSONEncoder().encode(existing), forKey: "keymap.v1")
+        let migrated = fixture.settings.keymap
+        #expect(migrated.action(for: one, in: .overlay) == .toggleInstantCapture)
+        #expect(migrated.binding(for: .areaMode) == nil)
+        #expect(migrated.binding(for: .scrollingMode) == nil)
+        #expect(migrated.binding(for: .fullscreenMode) == defaults.binding(for: .fullscreenMode))
     }
 
     @Test func copyAndSaveDefaultsRespectExistingBindingsAndExplicitClears() throws {

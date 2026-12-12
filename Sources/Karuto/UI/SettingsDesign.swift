@@ -26,12 +26,11 @@ func settingsPopUpButton() -> NSPopUpButton {
 
 @MainActor
 enum KarutoWindowStyle {
-    static func configure(_ window: NSWindow, size: NSSize) -> SettingsGlassSurface {
+    static func configure(_ window: NSWindow, size: NSSize, surface: SettingsGlassSurface = SettingsGlassSurface()) -> SettingsGlassSurface {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isOpaque = false
         window.backgroundColor = .clear
-        let surface = SettingsGlassSurface()
         surface.frame = NSRect(origin: .zero, size: size)
         surface.autoresizingMask = [.width, .height]
         window.contentView = surface
@@ -56,16 +55,20 @@ enum KarutoWindowStyle {
 @MainActor
 final class SettingsGlassSurface: NSView {
     let content = SettingsContentView()
+    private let opacity: CGFloat
+    private let darkTint: NSColor?
+    private var tintGlass: ((NSColor) -> Void)?
 
-    init(cornerRadius: CGFloat = 20, interactive: Bool = false) {
+    init(cornerRadius: CGFloat = 20, interactive: Bool = false, opacity: CGFloat = 1, darkTint: NSColor? = nil) {
+        self.opacity = opacity
+        self.darkTint = darkTint
         super.init(frame: .zero)
         content.wantsLayer = true
         content.layer?.cornerRadius = cornerRadius
-        updateBackdrop()
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular
-            glass.tintColor = NSColor.windowBackgroundColor.withAlphaComponent(0.65)
+            tintGlass = { [weak glass] in glass?.tintColor = $0 }
             glass.cornerRadius = cornerRadius
             if #available(macOS 27.0, *) { glass.effectIsInteractive = interactive }
             glass.contentView = content
@@ -88,6 +91,7 @@ final class SettingsGlassSurface: NSView {
             pinSubview(material, to: self)
             pinSubview(content, to: material)
         }
+        updateBackdrop()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -99,7 +103,11 @@ final class SettingsGlassSurface: NSView {
     private func updateBackdrop() {
         // Subdue color from the desktop while letting the glass show through.
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            content.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.78).cgColor
+            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let color = (isDark ? darkTint : nil) ?? .windowBackgroundColor
+            let strength = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : opacity
+            tintGlass?(color.withAlphaComponent(0.65 * strength))
+            content.layer?.backgroundColor = color.withAlphaComponent(0.78 * strength).cgColor
         }
     }
 }

@@ -140,6 +140,10 @@ enum ShortcutAction: String, CaseIterable, Codable, Sendable {
         case .quit: ShortcutBinding(keyCode: 12, modifiers: .command)
         case .confirmCapture, .confirmText, .applyDimensions: ShortcutBinding(keyCode: 36, modifiers: [])
         case .toggleOCR: ShortcutBinding(keyCode: UInt16(kVK_ANSI_O), modifiers: [])
+        case .areaMode: ShortcutBinding(keyCode: UInt16(kVK_ANSI_1), modifiers: [])
+        case .fullscreenMode: ShortcutBinding(keyCode: UInt16(kVK_ANSI_2), modifiers: [])
+        case .windowMode: ShortcutBinding(keyCode: UInt16(kVK_ANSI_3), modifiers: [])
+        case .scrollingMode: ShortcutBinding(keyCode: UInt16(kVK_ANSI_4), modifiers: [])
         case .toggleCaptureMode: ShortcutBinding(keyCode: UInt16(kVK_ANSI_Grave), modifiers: [])
         case .toggleToolbarVisibility: ShortcutBinding(keyCode: UInt16(kVK_Tab), modifiers: [])
         case .copyScreenshot, .copyText, .copyRecognizedTextSelection: ShortcutBinding(keyCode: UInt16(kVK_ANSI_C), modifiers: .command)
@@ -266,11 +270,12 @@ struct KeymapConfiguration: Codable, Equatable, Sendable {
         ShortcutAction.allCases.first { $0.scope == scope && self.binding(for: $0) == binding }
     }
     /// Existing custom shortcuts take precedence over newly introduced defaults.
-    func adoptingEditorDefaults() -> Self {
+    func adoptingNewDefaults() -> Self {
         var result = self
         let editorActions = [ShortcutAction.selectLastArea, .undoAnnotation, .redoAnnotation, .copyScreenshot, .saveScreenshot,
                              .toggleOCR, .toggleCaptureMode, .toggleToolbarVisibility, .nextToolbarGroup, .previousToolbarGroup,
-                             .previousToolbarGroupAlternate, .nextToolbarControl, .previousToolbarControl, .activateToolbarControl]
+                             .previousToolbarGroupAlternate, .nextToolbarControl, .previousToolbarControl, .activateToolbarControl,
+                             .areaMode, .fullscreenMode, .windowMode, .scrollingMode]
             + ShortcutAction.allCases.filter { [.textEditing, .recognizedText, .selectionDimensions, .manualScroll].contains($0.scope) }
         for action in editorActions {
             guard assignments[action.rawValue] == nil, let binding = action.defaultBinding,
@@ -340,6 +345,9 @@ final class KeymapController {
     func start() throws {
         started = true
         try global.replace(with: configuration.globalBindings)
+    }
+    var activeCaptureShortcut: ShortcutBinding? {
+        global.isRegistered(.openCapture) ? configuration.binding(for: .openCapture) : nil
     }
     func update(action: ShortcutAction, binding: ShortcutBinding?) throws {
         try apply(configuration.setting(binding, for: action))

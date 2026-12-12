@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 
 @main
 struct KarutoApplication {
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stopItem: NSMenuItem?
     private var isTerminating = false
     private var appIconController: AppIconController?
+    private var firstLaunchSetup: FirstLaunchSetup?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -38,7 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let appIconController = AppIconController(settings: settings)
             self.appIconController = appIconController
             let store = try CaptureStore(); store.cleanExpired()
-            let coordinator = CaptureCoordinator(settings: settings, store: store)
+            let setupSupport = SystemSetupSupport()
+            let coordinator = CaptureCoordinator(settings: settings, store: store, setupSupport: setupSupport)
             self.coordinator = coordinator
             coordinator.settingsUI.onAppIconChange = { [weak appIconController] in appIconController?.refresh() }
             appIconController.onChange = { [weak coordinator] in
@@ -47,6 +50,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let keymap = KeymapController(settings: settings)
             self.keymap = keymap
             coordinator.configureKeymap(keymap)
+            let firstLaunchSetup = FirstLaunchSetup(settings: settings, support: setupSupport, captureShortcut: { [weak keymap] in
+                keymap?.activeCaptureShortcut
+            }, openCapture: { [weak coordinator] in
+                coordinator?.openToolbar()
+            })
+            self.firstLaunchSetup = firstLaunchSetup
+            coordinator.settingsUI.onResumeSetup = { [weak firstLaunchSetup] in firstLaunchSetup?.show() }
             let mainMenu = NSMenu()
             let appMenuItem = NSMenuItem()
             let appMenu = NSMenu()
@@ -100,6 +110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             catch {
                 item.button?.toolTip = "Karuto · Keyboard shortcut unavailable. Choose another in Settings."
             }
+            let event = NSAppleEventManager.shared().currentAppleEvent
+            let loginLaunch = event?.eventID == kAEOpenApplication
+                && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+            if !loginLaunch { firstLaunchSetup.showIfAutomatic() }
         } catch {
             let alert = NSAlert(error: error); alert.runModal(); NSApp.terminate(nil)
         }
@@ -170,11 +184,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func dispatch(_ action: ShortcutAction) {
         if let launch = action.overlayLaunch {
-            coordinator?.openToolbar(initialMode: launch.mode, initialRegion: launch.region)
+            requestCaptureToolbar(mode: launch.mode, region: launch.region)
             return
         }
         switch action {
-        case .previousArea: coordinator?.capturePrevious()
+        case .previousArea: previousCapture()
         case .restoreCapture: coordinator?.restoreRecent()
         case .stopCapture: coordinator?.stop()
         case .preferences: coordinator?.showSettings()
@@ -184,8 +198,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default: break // Overlay commands are owned by the selection controller.
         }
     }
-    @objc private func openCapture() { coordinator?.openToolbar() }
-    @objc private func previousCapture() { coordinator?.capturePrevious() }
+    private func requestCaptureToolbar(mode: CaptureMode, region: CaptureRegion?) {
+        guard let coordinator, coordinator.phase == .idle, firstLaunchSetup?.interceptCapture() != true else { return }
+        coordinator.openToolbar(initialMode: mode, initialRegion: region)
+    }
+    @objc private func openCapture() { requestCaptureToolbar(mode: .snapshot, region: nil) }
+    @objc private func previousCapture() {
+        guard let coordinator else { return }
+        if coordinator.phase == .idle, firstLaunchSetup?.interceptCapture() == true { return }
+        coordinator.capturePrevious()
+    }
     @objc private func restore() { coordinator?.restoreRecent() }
     @objc private func settingsAction() { coordinator?.showSettings() }
     @objc private func closePreferencesAction() { coordinator?.settingsUI.close() }
@@ -201,8 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func quit() { NSApp.terminate(nil) }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // Opening the app only makes its menu bar item available. Capture is an
-        // explicit action from the configured shortcut or menu bar menu.
+        firstLaunchSetup?.showIfAutomatic()
         return false
     }
 

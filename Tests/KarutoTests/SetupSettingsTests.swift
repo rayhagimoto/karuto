@@ -5,6 +5,57 @@ import Testing
 
 @MainActor
 struct SetupSettingsTests {
+    @Test func onboardingRequestsOnlyTheCurrentPermissionAndResumesAfterReopen() throws {
+        _ = NSApplication.shared
+        let suite = "KarutoTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let support = SetupSupportProbe()
+        support.screen = .notEnabled
+        support.accessibility = .notEnabled
+        let first = FirstLaunchSetup(settings: settings, support: support, captureShortcut: { nil }, openCapture: {})
+        first.showIfAutomatic()
+        let firstWindow = try #require(NSApp.windows.first { $0.title == "Set up Karuto" })
+        firstWindow.title = "First setup fixture"
+        defer { if firstWindow.isVisible { firstWindow.close() } }
+        let firstRoot = try #require(firstWindow.contentView)
+        #expect(support.screenRequests == 0)
+        try click("Enable Screen Access…", in: firstRoot)
+        #expect(support.screenRequests == 1)
+        #expect(settings.firstLaunchStep == .screenRecording)
+        try click("Set Up Later", in: firstRoot)
+        #expect(settings.firstLaunchSetupDeferred)
+        first.showIfAutomatic()
+        #expect(!NSApp.windows.contains { $0.title == "Set up Karuto" })
+
+        first.show()
+        let reopenedWindow = try #require(NSApp.windows.first { $0.title == "Set up Karuto" })
+        reopenedWindow.title = "Resumed setup fixture"
+        defer { if reopenedWindow.isVisible { reopenedWindow.close() } }
+        try click("Open System Settings…", in: try #require(reopenedWindow.contentView))
+        #expect(support.openedURLs == [SetupPermission.screenRecording.settingsURL])
+        support.screen = .allowed
+        first.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: reopenedWindow))
+        #expect(settings.firstLaunchStep == .accessibility)
+        let root = try #require(reopenedWindow.contentView)
+        try click("Skip", in: root)
+        #expect(settings.firstLaunchStep == .microphone)
+        try click("Skip", in: root)
+        #expect(settings.firstLaunchStep == .screenshotShortcuts)
+        #expect(texts(root).contains("Decide later in Karuto Settings → Keyboard Shortcuts."))
+        root.layoutSubtreeIfNeeded()
+        let stepLabel = try #require(descendants(root).compactMap { $0 as? NSTextField }.first {
+            $0.stringValue == "Screenshot Shortcuts"
+        })
+        #expect(stepLabel.frame.width >= stepLabel.intrinsicContentSize.width - 1)
+        try click("Decide Later", in: root)
+        #expect(settings.firstLaunchStep == .ready)
+        try click("Done", in: root)
+        #expect(AppSettings(defaults: defaults).firstLaunchStep == .finished)
+        #expect(!reopenedWindow.isVisible)
+    }
+
     @Test func setupShowsCurrentAccessAndOpensTheCorrectSystemPages() throws {
         let support = SetupSupportProbe()
         let (controller, window, root) = try fixture(support: support)
@@ -101,10 +152,19 @@ struct SetupSettingsTests {
 
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
     private func texts(_ view: NSView) -> [String] { descendants(view).compactMap { ($0 as? NSTextField)?.stringValue } }
+
+    private func click(_ title: String, in root: NSView) throws {
+        root.layoutSubtreeIfNeeded()
+        let button = try #require(descendants(root).compactMap { $0 as? NSButton }.first { $0.title == title })
+        #expect(root.bounds.contains(button.convert(button.bounds, to: root)))
+        _ = button.sendAction(button.action, to: button.target)
+    }
 }
 
 @MainActor
 private final class SetupSupportProbe: SetupSupporting {
+    var screen: SetupAuthorization = .allowed
+    var accessibility: SetupAuthorization = .allowed
     var microphone: SetupAuthorization = .notRequested
     var loginStatus: SMAppService.Status = .notRegistered
     var nextLoginStatus: SMAppService.Status = .enabled
@@ -112,7 +172,16 @@ private final class SetupSupportProbe: SetupSupporting {
     var updates: [Bool] = []
     var openedURLs: [URL] = []
     var loginPagesOpened = 0
-    func authorization(for permission: SetupPermission) -> SetupAuthorization { permission == .microphone ? microphone : .allowed }
+    var screenRequests = 0
+    func requestScreenRecording() { screenRequests += 1 }
+    func requestMicrophone() async {}
+    func authorization(for permission: SetupPermission) -> SetupAuthorization {
+        switch permission {
+        case .screenRecording: screen
+        case .accessibility: accessibility
+        case .microphone: microphone
+        }
+    }
     func setLaunchAtLogin(_ enabled: Bool) async throws {
         updates.append(enabled)
         if let loginError { throw loginError }

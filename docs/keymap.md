@@ -15,6 +15,7 @@ The capture toolbar saves the selected region, timer, and Instant Capture separa
 | Global | Open toolbar, open Area, Window, Fullscreen, Scrolling, or Screen Recording, previous area, restore last capture, stop capture | Open toolbar: Control–Shift–2 |
 | Karuto active, including overlay | Preferences, keyboard shortcuts, close Preferences, quit | Command–comma, Command–Option–comma, Command–W, Command–Q |
 | Capture selection | Confirm, cancel, select last region, undo/redo annotation, Instant Capture, Freeze Display, OCR, capture mode, region, three-second timer toggle | Return, Escape, Command–R, Command–Z, Command–Shift–Z respectively for the first five actions |
+| Capture regions | Area, Fullscreen, Window, Scrolling | 1, 2, 3, 4 |
 | Capture toolbar | Move between groups or controls, activate the focused control | Up/Down, Left/Right, Space. Shift–Tab is an alternate for the previous group |
 | Annotation text editor | Alignment, formatting, text editing, confirm, finish, insert line break | Command–Shift–L/E/R for alignment, Command–B/I/U for formatting, Return to confirm, Escape to finish, Shift–Return for a line break |
 | Recognized text | Select all or copy selected text | Command–A, Command–C |
@@ -32,6 +33,8 @@ Recording setup uses the configured confirm/cancel actions too. Native macOS men
 `KeymapConfiguration` is a versioned JSON value in UserDefaults (`keymap.v1`), keyed by action ID. Missing actions inherit their defaults, so new commands can be added without discarding existing assignments. Explicit unassignment is represented separately from a missing action. Existing legacy capture-shortcut choices migrate when no keymap is stored. Invalid persisted values fall back safely without crashing.
 
 Search in **Settings → Keyboard Shortcuts** by command, group, or assigned keys. Queries such as `algn lft` match abbreviated names, and `cmd+w` matches bindings.
+
+To use **Command–Shift–4** for **Open area capture**, first disable the matching macOS shortcut in **System Settings → Keyboard → Keyboard Shortcuts → Screenshots**, then record it in Karuto. Both the first-launch guide and **Settings → Keyboard Shortcuts** link to macOS Keyboard settings.
 
 Focused editors get the first chance to handle their shortcuts. Recognized text, selection dimensions, annotation text, and manual scrolling can reuse chords in their own contexts. Global shortcuts and duplicates within overlapping contexts still conflict. `KeymapController` validates proposed changes, acquires new global registrations, then commits the configuration and updates UI/menu labels. `GlobalShortcut` retains unchanged registrations and rolls back newly acquired registrations if any addition fails. A failed edit does not overwrite saved bindings. Global registration failure can be repaired through the GUI without restarting.
 

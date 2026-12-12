@@ -114,7 +114,7 @@ Karuto has a new app identity, so settings and privacy grants from earlier build
 
 When prompted, allow the app under **System Settings → Privacy & Security → Screen & System Audio Recording**. Restart it if macOS requests it. Microphone permission is requested only when microphone recording is selected. If migrating from an older ad-hoc build, you may need to remove its old permission entry and grant access again.
 
-Open **Settings → Setup** for buttons to Screen & System Audio Recording, Accessibility, and Microphone settings. Screen access is required for capture; Accessibility enables automatic scrolling and pane suggestions; microphone access is optional. The same section has **Launch at login** and a shortcut to macOS Login Items. If macOS requires approval, complete it there. Karuto always opens quietly with only its menu bar icon, whether launched manually or at login. Open capture through its configurable shortcut or **Open Capture Toolbar** in the menu bar menu. Keep the app in a stable location after enabling login launch.
+On first open, Karuto walks through screen access, optional Accessibility and Microphone access, and screenshot shortcuts. Resume a deferred guide from **Settings → Setup**, which also links to each permission and macOS Login Items. Screen access is required for capture. Accessibility enables automatic scrolling and pane suggestions. Karuto starts quietly at login. Keep the app in a stable location after enabling **Launch at login**.
 
 ## Getting started
 

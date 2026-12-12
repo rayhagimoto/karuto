@@ -48,6 +48,8 @@ enum SetupAuthorization: Equatable {
 @MainActor
 protocol SetupSupporting: AnyObject {
     func authorization(for permission: SetupPermission) -> SetupAuthorization
+    func requestScreenRecording()
+    func requestMicrophone() async
     var loginStatus: SMAppService.Status { get }
     func setLaunchAtLogin(_ enabled: Bool) async throws
     func openSettings(for permission: SetupPermission) throws
@@ -70,6 +72,9 @@ final class SystemSetupSupport: SetupSupporting {
             }
         }
     }
+
+    func requestScreenRecording() { _ = CGRequestScreenCaptureAccess() }
+    func requestMicrophone() async { _ = await AVCaptureDevice.requestAccess(for: .audio) }
 
     var loginStatus: SMAppService.Status { SMAppService.mainApp.status }
 
@@ -98,4 +103,15 @@ final class SystemSetupSupport: SetupSupporting {
     }
 
     func openLoginItems() { SMAppService.openSystemSettingsLoginItems() }
+}
+
+@MainActor
+enum ScreenshotShortcutSettings {
+    static let path = "System Settings → Keyboard → Keyboard Shortcuts → Screenshots"
+    static let buttonTitle = "Open macOS Keyboard Settings…"
+    static let instructions = "To use Command–Shift–4 in Karuto, turn off “Save picture of selected area as a file” in macOS. Then record Command–Shift–4 for Open area capture in Karuto."
+
+    static func open() -> Bool {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+    }
 }

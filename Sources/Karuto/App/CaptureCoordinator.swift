@@ -39,11 +39,12 @@ final class CaptureCoordinator {
     private let scrollContentGuide = ScrollContentGuide()
     private var scrollingStarted: Date?
 
-    init(settings: AppSettings, store: CaptureStore, clipboard: CaptureClipboard = CaptureClipboard()) {
+    init(settings: AppSettings, store: CaptureStore, clipboard: CaptureClipboard = CaptureClipboard(),
+         setupSupport: any SetupSupporting = SystemSetupSupport()) {
         self.settings = settings; self.store = store
         self.clipboard = clipboard
         captureUI = CaptureUIController(settings: settings)
-        let settingsUI = SettingsController(settings: settings)
+        let settingsUI = SettingsController(settings: settings, setupSupport: setupSupport)
         self.settingsUI = settingsUI
         let capturableOwnWindowIDs: () -> Set<UInt32> = { [weak settingsUI] in
             settingsUI?.captureWindowIDs ?? []
