@@ -446,6 +446,7 @@ final class CaptureUIController: NSObject {
     /// Uses the configurable cancel action, rather than a hard-coded Escape key.
     private func cancelSelectionOrOverlay() {
         if editor.isTyping { editor.finishText(); return }
+        if editor.deselectText() { return }
         if editor.isDrawing { editor.cancelDraft(); return }
         let dragging = overlays.contains { $0.isInteracting }
         let adjustableArea: Bool
@@ -1566,8 +1567,12 @@ private final class SelectionOverlayView: NSView {
     }
 
     func press(at point: CGPoint, clickCount: Int, makeKey: Bool) {
-        if controller?.editor.begin(at: point, displayID: display.id, clickCount: clickCount) == true { return }
-        if makeKey, let panel = window as? CapturePanel, !panel.isKeyWindow { panel.makeKey() }
+        let handledByEditor = controller?.editor.begin(at: point, displayID: display.id, clickCount: clickCount) == true
+        if makeKey, let panel = window as? CapturePanel, !panel.isKeyWindow,
+           !handledByEditor || (controller?.editor.tool == .text && controller?.editor.isTyping == false) {
+            panel.makeKey()
+        }
+        if handledByEditor { return }
         guard controller?.usesArea == true else { controller?.clicked(point, display: display); return }
         proposedRect = controller?.proposedArea(at: point, display: display)
         areaInteractionActive = true
@@ -1603,7 +1608,7 @@ private final class SelectionOverlayView: NSView {
     override func mouseUp(with event: NSEvent) { release(at: global(event)) }
 
     func release(at point: CGPoint) {
-        if controller?.editor.isDrawing == true { controller?.editor.end(at: point); return }
+        if controller?.editor.handlesPointerRelease == true { controller?.editor.end(at: point); return }
         guard areaInteractionActive else { return }
         // The release event can contain a newer pointer location than the final
         // drag event. Commit it synchronously before Return/capture can observe it.
