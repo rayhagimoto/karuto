@@ -345,8 +345,11 @@ wait_for_pixel "$staging/text-edit.png" 360 240 'srgb(122,162,247)'
 wtype 'First caption'
 click_pointer 300 375
 wait_for_pixel "$staging/text-selected.png" 360 240 'srgb(255,255,255)'
-click_pointer 300 375
+# A different point keeps the two independent clicks outside the double-click slop.
+click_pointer 315 395
 wait_for_pixel "$staging/text-deselected.png" 360 240 'srgb(185,86,49)'
+[[ "$(pixel "$staging/text-deselected.png" 415 395)" == 'srgb(185,86,49)' ]] \
+  || fail 'a single outside click opened a new text box'
 
 click_pointer 280 250
 wait_for_pixel "$staging/text-reselected.png" 360 240 'srgb(255,255,255)'

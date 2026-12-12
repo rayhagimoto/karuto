@@ -130,13 +130,13 @@ pub(super) fn render(surface: &Surface, _: &mut Cx<Surface>) -> El {
                     box_rect.width,
                     box_rect.height,
                 );
-                canvas = canvas.child(at(
-                    el().key("text-box-outline")
-                        .border(1.0, Color::WHITE)
-                        .shadow(0.0, 2.0, Color::BLACK.alpha(0.86)),
-                    frame,
-                    screen,
-                ));
+                let outline = el().key("text-box-outline").border(1.0, Color::WHITE);
+                let outline = if selected_text.is_some() {
+                    outline
+                } else {
+                    outline.shadow(0.0, 2.0, Color::BLACK.alpha(0.86))
+                };
+                canvas = canvas.child(at(outline, frame, screen));
                 if selected_text.is_some() {
                     for (index, point) in frame.handles().into_iter().enumerate() {
                         let size = HANDLE_SIZE - 2.0;
