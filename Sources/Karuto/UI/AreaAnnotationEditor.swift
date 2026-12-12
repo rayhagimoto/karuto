@@ -37,6 +37,7 @@ final class AreaAnnotationEditor: NSObject {
     private var grid: CGImage?
     private var sampling: Task<Void, Never>?
     private var palette: CapturePanel?
+    var usesVirtualPointer = false { didSet { palette?.ignoresMouseEvents = usesVirtualPointer } }
     private let paletteTools = NSStackView()
     private weak var paletteGrip: CaptureToolbarView?
     private let settings: AppSettings?
@@ -69,8 +70,12 @@ final class AreaAnnotationEditor: NSObject {
     func isPaletteWindow(_ window: NSWindow) -> Bool { palette === window }
     var visiblePaletteFrame: CGRect? { palette?.isVisible == true ? palette?.frame : nil }
     func containsPalette(_ point: CGPoint) -> Bool {
-        guard let palette, palette.isVisible else { return false }
-        return palette.frame.contains(point)
+        paletteWindow(at: point) != nil
+    }
+
+    func paletteWindow(at point: CGPoint) -> CapturePanel? {
+        guard let palette, palette.isVisible, palette.frame.contains(point) else { return nil }
+        return palette
     }
 
     init(settings: AppSettings? = nil) {
@@ -403,6 +408,8 @@ final class AreaAnnotationEditor: NSObject {
         return AnnotationInkLayer(mark: mark, size: rect.size, scale: scale, grid: grid)
     }
 
+    func markPaletteMoved() { movedPalette = true }
+
     private func makePalette() -> CapturePanel {
         let surface = CaptureSurface()
         surface.cornerRadius = 11
@@ -423,7 +430,7 @@ final class AreaAnnotationEditor: NSObject {
         sizeButton = button("Annotation palette size", "slider.horizontal.3") { [weak self] in self?.choosePaletteSize() }
         _ = button("Capture", "checkmark") { [weak self] in self?.onConfirm?() }
         let grip = CaptureToolbarView(frame: .zero)
-        grip.onMove = { [weak self] _ in self?.movedPalette = true }
+        grip.onMove = { [weak self] _ in self?.markPaletteMoved() }
         grip.installContent(paletteTools)
         pinSubview(grip, to: surface.contentView)
         let panel = CapturePanel(contentRect: paletteTools.frame,
@@ -431,6 +438,7 @@ final class AreaAnnotationEditor: NSObject {
         panel.contentMinSize = .zero
         panel.contentView = surface
         panel.setAccessibilityLabel("Area annotation tools")
+        panel.ignoresMouseEvents = usesVirtualPointer
         palette = panel
         paletteGrip = grip
         syncButtons()
