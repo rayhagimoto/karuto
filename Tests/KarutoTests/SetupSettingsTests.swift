@@ -44,6 +44,11 @@ struct SetupSettingsTests {
         try click("Skip", in: root)
         #expect(settings.firstLaunchStep == .screenshotShortcuts)
         #expect(texts(root).contains("Decide later in Karuto Settings → Keyboard Shortcuts."))
+        root.layoutSubtreeIfNeeded()
+        let stepLabel = try #require(descendants(root).compactMap { $0 as? NSTextField }.first {
+            $0.stringValue == "Screenshot Shortcuts"
+        })
+        #expect(stepLabel.frame.width >= stepLabel.intrinsicContentSize.width - 1)
         try click("Decide Later", in: root)
         #expect(settings.firstLaunchStep == .ready)
         try click("Done", in: root)

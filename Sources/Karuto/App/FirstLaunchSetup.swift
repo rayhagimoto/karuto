@@ -87,14 +87,14 @@ final class FirstLaunchSetup: NSObject, NSWindowDelegate {
             refresh()
             window.makeKeyAndOrderFront(nil)
         } else {
-            let size = NSSize(width: 720, height: 400)
+            let size = NSSize(width: 640, height: 480)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                                   styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             window.title = "Set up Karuto"
             window.isMovableByWindowBackground = true
             window.isReleasedWhenClosed = false
             window.delegate = self
-            let glass = SettingsGlassSurface(opacity: 0.5, darkTint: Self.darkGlassTint)
+            let glass = SettingsGlassSurface(opacity: 0.375, darkTint: Self.darkGlassTint)
             root = KarutoWindowStyle.configure(window, size: size, surface: glass).content
             self.window = window
             refresh()
@@ -146,6 +146,7 @@ final class FirstLaunchSetup: NSObject, NSWindowDelegate {
             label.font = .systemFont(ofSize: 13, weight: current ? .semibold : .medium)
             let row = NSStackView(views: [symbol, label, NSView()])
             row.spacing = 9
+            row.setCustomSpacing(0, after: label)
             row.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
             if current {
                 let highlight = NSBox()
@@ -184,11 +185,11 @@ final class FirstLaunchSetup: NSObject, NSWindowDelegate {
         NSLayoutConstraint.activate([
             sidebar.topAnchor.constraint(equalTo: content.topAnchor, constant: 52),
             sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            sidebar.widthAnchor.constraint(equalToConstant: 172),
+            sidebar.widthAnchor.constraint(equalToConstant: 188),
             identity.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 28),
             identity.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24),
             body.topAnchor.constraint(equalTo: sidebar.topAnchor),
-            body.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 24),
+            body.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 20),
             body.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             body.bottomAnchor.constraint(lessThanOrEqualTo: footer.topAnchor, constant: -16),
             footer.trailingAnchor.constraint(equalTo: body.trailingAnchor),
