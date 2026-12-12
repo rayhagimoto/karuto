@@ -23,6 +23,25 @@ final class KeymapSettingsView: NSView {
         self.keymap = keymap
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        let openMacSettings = ClosureButton(title: ScreenshotShortcutSettings.buttonTitle) { [weak self] in
+            guard !ScreenshotShortcutSettings.open() else { return }
+            self?.feedback.stringValue = "Couldn’t open \(ScreenshotShortcutSettings.path)."
+            self?.feedback.textColor = .systemRed
+        }
+        styleSettingsButton(openMacSettings)
+        let guide = NSTextField(wrappingLabelWithString: ScreenshotShortcutSettings.instructions + " " + ScreenshotShortcutSettings.path + ".")
+        guide.font = .systemFont(ofSize: 12)
+        guide.textColor = .secondaryLabelColor
+        guide.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let shortcutGuide = NSStackView(views: [guide, openMacSettings])
+        shortcutGuide.alignment = .centerY
+        shortcutGuide.spacing = 16
+        shortcutGuide.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
+        shortcutGuide.wantsLayer = true
+        shortcutGuide.layer?.cornerRadius = 16
+        shortcutGuide.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
+        shortcutGuide.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(shortcutGuide)
         searchField.placeholderString = "Search shortcuts"
         searchField.setAccessibilityLabel("Search keyboard shortcuts")
         searchField.sendsSearchStringImmediately = true
@@ -84,7 +103,10 @@ final class KeymapSettingsView: NSView {
         footer.translatesAutoresizingMaskIntoConstraints = false
         addSubview(footer)
         NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: topAnchor),
+            shortcutGuide.topAnchor.constraint(equalTo: topAnchor),
+            shortcutGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
+            shortcutGuide.trailingAnchor.constraint(equalTo: trailingAnchor),
+            searchField.topAnchor.constraint(equalTo: shortcutGuide.bottomAnchor, constant: 12),
             searchField.leadingAnchor.constraint(equalTo: leadingAnchor),
             searchField.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),

@@ -15,8 +15,10 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private var keymapView: KeymapSettingsView?
     private let setupSupport: any SetupSupporting
     private var setupView: SetupSettingsForm?
+    private weak var resumeSetupButton: NSButton?
     private weak var appIconView: NSImageView?
     var onAppIconChange: (() -> Void)?
+    var onResumeSetup: (() -> Void)?
 
     init(settings: AppSettings, setupSupport: any SetupSupporting = SystemSetupSupport()) {
         self.settings = settings
@@ -139,7 +141,10 @@ final class SettingsController: NSObject, NSWindowDelegate {
         window = nil
     }
     func windowDidResignKey(_ notification: Notification) { keymapView?.cancelRecording() }
-    func windowDidBecomeKey(_ notification: Notification) { setupView?.refresh() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        setupView?.refresh()
+        resumeSetupButton?.isHidden = settings.firstLaunchStep == .finished
+    }
 
     private func showSection(_ section: SettingsSection) {
         keymapView?.cancelRecording()
@@ -165,6 +170,12 @@ final class SettingsController: NSObject, NSWindowDelegate {
             let form = SetupSettingsForm(support: setupSupport)
             setupView = form
             addCard(form, to: column)
+            if settings.firstLaunchStep != .finished, let onResumeSetup {
+                let resume = ClosureButton(title: "Resume Setup…", handler: onResumeSetup)
+                styleSettingsButton(resume)
+                column.addArrangedSubview(resume)
+                resumeSetupButton = resume
+            }
         case .general:
             let autoSave = settingsCheckbox(target: self, action: #selector(autoSaveChanged(_:)))
             autoSave.state = settings.autoSave ? .on : .off

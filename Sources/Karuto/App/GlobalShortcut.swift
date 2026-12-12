@@ -59,6 +59,7 @@ final class GlobalShortcut {
         for id in registrations.values { backend.unregister(id: id) }
         registrations.removeAll(); actions.removeAll()
     }
+    func isRegistered(_ action: ShortcutAction) -> Bool { actions.values.contains(action) }
     func shutdown() { removeAll(); backend.shutdown() }
 }
 

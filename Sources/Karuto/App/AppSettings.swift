@@ -20,6 +20,14 @@ enum AppIconPreference: String, CaseIterable {
 final class AppSettings {
     private let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    var firstLaunchStep: FirstLaunchStep {
+        get { FirstLaunchStep(rawValue: defaults.string(forKey: "firstLaunchStep") ?? "") ?? .screenRecording }
+        set { defaults.set(newValue.rawValue, forKey: "firstLaunchStep") }
+    }
+    var firstLaunchSetupDeferred: Bool {
+        get { defaults.bool(forKey: "firstLaunchSetupDeferred") }
+        set { defaults.set(newValue, forKey: "firstLaunchSetupDeferred") }
+    }
     var appearance: AppearancePreference {
         get { AppearancePreference(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system }
         set { defaults.set(newValue.rawValue, forKey: "appearance") }
@@ -133,7 +141,7 @@ final class AppSettings {
         get {
             if let data = defaults.data(forKey: "keymap.v1"),
                let decoded = try? JSONDecoder().decode(KeymapConfiguration.self, from: data),
-               let validated = try? decoded.adoptingEditorDefaults().validated() { return validated }
+               let validated = try? decoded.adoptingNewDefaults().validated() { return validated }
             var configuration = KeymapConfiguration()
             // Preserve the old Control-Shift digit choice on first migration.
             if defaults.data(forKey: "keymap.v1") == nil,
