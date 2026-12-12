@@ -303,10 +303,15 @@ final class CaptureCoordinator {
                     startClock(id: id)
                 } else {
                     let image: CGImage
-                    if let frozen {
-                        image = try frozen.image(for: target)
-                    } else {
-                        image = try await engine.capture(target: target, options: ScreenshotOptions(includeShadow: settings.includeShadow))
+                    do {
+                        defer {
+                            if operationID == id { captureUI.finishHoverCapture() }
+                        }
+                        if let frozen {
+                            image = try frozen.image(for: target)
+                        } else {
+                            image = try await engine.capture(target: target, options: ScreenshotOptions(includeShadow: settings.includeShadow))
+                        }
                     }
                     let output: CGImage
                     if case .area(_, let rect) = target, !annotations.isEmpty {

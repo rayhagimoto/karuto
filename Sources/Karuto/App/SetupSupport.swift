@@ -16,7 +16,7 @@ enum SetupPermission: CaseIterable, Hashable {
     var detail: String {
         switch self {
         case .screenRecording: "Required for screenshots and recording."
-        case .accessibility: "Automatic scrolling and pane suggestions."
+        case .accessibility: "Hover preservation, automatic scrolling, and pane suggestions."
         case .microphone: "Only needed to record your microphone."
         }
     }

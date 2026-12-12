@@ -51,6 +51,7 @@ final class CaptureUIController: NSObject {
     private var copyStatus: String?
     var ocrEnabled = false {
         didSet {
+            if capturesText { useNativeInput() }
             if ocrEnabled, region == .area { hoverArea = nil }
             if ocrEnabled, editor.tool != .select { editor.select(.select) }
             overlays.forEach { updateAccessibilityHelp(for: $0) }
@@ -101,6 +102,17 @@ final class CaptureUIController: NSObject {
     private var targetLocked = false
     private var hostDisplay: CaptureDisplay?
     private var priorApp: NSRunningApplication?
+    private let hoverSession = CaptureHoverSession()
+    private var takingHoveredSnapshot = false
+    private var virtualPress: VirtualPress?
+    private enum VirtualPress {
+        case canvas(SelectionOverlayView)
+        case panel(CapturePanel, button: NSButton?, start: CGPoint, frame: CGRect)
+        case dimensions
+    }
+    private var pointerLocation: CGPoint { hoverSession.point ?? NSEvent.mouseLocation }
+    private var canKeepHover: Bool { mode == .snapshot && region != .scrolling && delaySeconds == 0 && !capturesText }
+
 
     init(settings: AppSettings? = nil) {
         self.settings = settings
@@ -124,6 +136,8 @@ final class CaptureUIController: NSObject {
             setToolbarVisible(tool == .select)
         }
         sizeControl.onResize = { [weak self] size in self?.applyDimensions(size) }
+        hoverSession.onInput = { [weak self] input, point in self?.handleVirtualInput(input, at: point) }
+        hoverSession.onInterruption = { [weak self] in self?.onCancel?() }
         loadPreferences()
     }
 
@@ -151,9 +165,16 @@ final class CaptureUIController: NSObject {
             region = initialRegion
         }
         priorApp = NSWorkspace.shared.frontmostApplication
-        let point = NSEvent.mouseLocation
+        let point = pointerLocation
         hostDisplay = catalog.displays.first(where: { $0.frame.contains(point) }) ?? catalog.displays.first
         guard let hostDisplay else { return }
+        let pointerDisplayIsCurrent = hostDisplay.frame.contains(point) && NSScreen.screens.contains { screen in
+            let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            return id?.uint32Value == hostDisplay.id && screen.frame == hostDisplay.frame
+        }
+        let keepsHover = canKeepHover && pointerDisplayIsCurrent && hoverSession.start(
+            at: point, displays: catalog.displays.map(\.frame), frontApp: priorApp, bindings: shortcutConfiguration)
+        editor.usesVirtualPointer = keepsHover
         for display in catalog.displays {
             let panel = CapturePanel(contentRect: display.frame, level: CapturePanel.selectionCanvasLevel)
             panel.hasShadow = false
@@ -163,6 +184,7 @@ final class CaptureUIController: NSObject {
             host.addSubview(view)
             panel.contentView = host
             panel.acceptsMouseMovedEvents = true
+            panel.ignoresMouseEvents = keepsHover
             panel.orderFrontRegardless()
             overlayPanels.append(panel)
         }
@@ -192,12 +214,118 @@ final class CaptureUIController: NSObject {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(refreshCursorAfterActivation),
                                                name: NSApplication.didBecomeActiveNotification, object: NSApp)
-        NSApp.activate(ignoringOtherApps: true)
+        toolbar?.ignoresMouseEvents = keepsHover
         toolbar?.orderFrontRegardless()
-        toolbar?.makeKey()
+        if !keepsHover { activateSelection() }
         resetSelection()
+        refreshCursor(at: point)
+    }
+
+    private func activateSelection() {
+        NSApp.activate(ignoringOtherApps: true)
+        toolbar?.makeKey()
         toolbar?.makeFirstResponder(toolbar?.contentView)
-        refreshCursor(at: NSEvent.mouseLocation)
+    }
+
+    private func useNativeInput() {
+        guard let point = hoverSession.point else { return }
+        hoverSession.stop()
+        virtualPress = nil
+        overlayPanels.forEach { $0.ignoresMouseEvents = false }
+        editor.usesVirtualPointer = false
+        toolbar?.ignoresMouseEvents = false
+        activateSelection()
+        if let primary = NSScreen.screens.first {
+            _ = CGWarpMouseCursorPosition(CGPoint(x: point.x, y: primary.frame.maxY - point.y))
+        }
+        refreshCursor(at: point)
+    }
+
+    private func button(at point: CGPoint, in window: NSWindow) -> NSButton? {
+        var hit = window.contentView?.hitTest(window.convertPoint(fromScreen: point))
+        while let view = hit {
+            if let button = view as? NSButton { return button }
+            hit = view.superview
+        }
+        return nil
+    }
+
+    private func handleVirtualInput(_ input: CaptureHoverSession.Input, at point: CGPoint) {
+        if takingHoveredSnapshot {
+            if case .shortcut(.cancelCapture) = input { onCancel?() }
+            return
+        }
+        if case .shortcut(let action) = input {
+            switch action {
+            case .preferences: onOpenPreferences?()
+            case .keymap: onOpenKeymap?()
+            case .quit:
+                dismiss()
+                NSApp.terminate(nil)
+            case .nextToolbarGroup, .previousToolbarGroup, .previousToolbarGroupAlternate,
+                 .nextToolbarControl, .previousToolbarControl, .activateToolbarControl:
+                useNativeInput()
+                _ = navigateToolbar(action, in: toolbar)
+            default:
+                handleShortcut(action)
+            }
+            return
+        }
+
+        let canvas = overlays.first { $0.display.frame.contains(point) }
+        let overToolbar = toolbar?.isVisible == true && toolbar?.frame.contains(point) == true
+        switch input {
+        case .moved:
+            if !overToolbar, !editor.containsPalette(point), !sizeControl.contains(screenPoint: point), let canvas {
+                pointerMoved(point, display: canvas.display)
+            }
+        case .pressed(let clickCount):
+            if let panel = editor.paletteWindow(at: point) {
+                virtualPress = .panel(panel, button: button(at: point, in: panel), start: point, frame: panel.frame)
+            } else if sizeControl.contains(screenPoint: point) {
+                virtualPress = .dimensions
+            } else if overToolbar, let toolbar {
+                virtualPress = .panel(toolbar, button: button(at: point, in: toolbar), start: point, frame: toolbar.frame)
+            } else if let canvas {
+                virtualPress = .canvas(canvas)
+                canvas.press(at: point, clickCount: clickCount, makeKey: false)
+            }
+        case .dragged:
+            switch virtualPress {
+            case .canvas(let view): view.drag(to: point)
+            case let .panel(panel, button, start, frame):
+                guard hypot(point.x - start.x, point.y - start.y) >= 3 || button == nil else { break }
+                virtualPress = .panel(panel, button: nil, start: start, frame: frame)
+                let moved = ToolbarGeometry.moved(frame, from: start, to: point,
+                                                  visibleFrames: NSScreen.screens.map(\.visibleFrame))
+                panel.setFrameOrigin(moved.origin)
+                if panel === toolbar { lastToolbarFrame = moved }
+                else { editor.markPaletteMoved() }
+                updateSizeControl()
+            default: break
+            }
+        case .released:
+            let press = virtualPress
+            virtualPress = nil
+            switch press {
+            case .canvas(let view): view.release(at: point)
+            case let .panel(window, button?, _, _):
+                if button.isEnabled, window.isVisible, self.button(at: point, in: window) === button {
+                    button.performClick(nil)
+                    if editor.tool == .text { useNativeInput() }
+                }
+            case .dimensions:
+                if sizeControl.contains(screenPoint: point) {
+                    useNativeInput()
+                    sizeControl.focus(backwards: false)
+                }
+            default: break
+            }
+        case .scrolled(let delta):
+            if overToolbar, let root = toolbar?.contentView as? CaptureToolbarView { root.scroll(by: delta) }
+        case .shortcut: break
+        }
+        if hoverSession.isActive && !takingHoveredSnapshot { refreshCursor(at: point) }
     }
 
     func updateSelectionSource(catalog: CaptureCatalog, frozenFrames: [UInt32: CGImage] = [:]) {
@@ -212,34 +340,37 @@ final class CaptureUIController: NSObject {
         clearTextPreviews()
         if overlays.contains(where: \.isInteracting) { drawSelection() }
         else { refreshSelection() }
-        if target == nil, let display = overlays.first(where: { $0.display.frame.contains(NSEvent.mouseLocation) })?.display,
-           toolbar?.isVisible != true || toolbar?.frame.contains(NSEvent.mouseLocation) != true {
-            pointerMoved(NSEvent.mouseLocation, display: display)
+        if target == nil, let display = overlays.first(where: { $0.display.frame.contains(pointerLocation) })?.display,
+           toolbar?.isVisible != true || toolbar?.frame.contains(pointerLocation) != true {
+            pointerMoved(pointerLocation, display: display)
         }
     }
 
-    @objc private func refreshCursorAfterActivation() { refreshCursor(at: NSEvent.mouseLocation) }
+    @objc private func refreshCursorAfterActivation() { refreshCursor(at: pointerLocation) }
 
     /// Apply the initial cursor without waiting for a mouse-moved event. The
     /// non-key selection windows cannot rely on AppKit cursor rectangles alone.
     func refreshCursor(at point: CGPoint) {
+        let cursor: NSCursor
         if editor.containsPalette(point) {
-            NSCursor.arrow.set()
+            cursor = .arrow
         } else if let toolbar, toolbar.isVisible, toolbar.frame.contains(point), let root = toolbar.contentView {
             clearHoverArea()
             let hit = root.hitTest(toolbar.convertPoint(fromScreen: point))
             let editable = (hit as? NSTextField)?.isEditable == true || (hit as? NSTextView)?.isEditable == true
-            (editable ? NSCursor.iBeam : NSCursor.arrow).set()
+            cursor = editable ? .iBeam : .arrow
         } else if sizeControl.contains(screenPoint: point) {
-            NSCursor.iBeam.set()
+            cursor = .iBeam
         } else if let overlay = overlays.first(where: { $0.display.frame.contains(point) }) {
             if let preview = overlay.textPreview, let window = preview.window,
                preview.hasText(at: preview.convert(window.convertPoint(fromScreen: point), from: nil)) {
-                NSCursor.iBeam.set()
-            } else { (editor.cursor(at: point) ?? .crosshair).set() }
+                cursor = .iBeam
+            } else { cursor = editor.cursor(at: point) ?? .crosshair }
         } else {
-            NSCursor.arrow.set()
+            cursor = .arrow
         }
+        if hoverSession.isActive { hoverSession.showPointer(cursor) }
+        else { cursor.set() }
     }
 
     /// Build the same event surface independently of ordering its window front.
@@ -252,7 +383,15 @@ final class CaptureUIController: NSObject {
         return view
     }
 
-    func dismiss() {
+    func finishHoverCapture() {
+        takingHoveredSnapshot = false
+        hoverSession.stop()
+    }
+
+    func dismiss(keepingHover: Bool = false) {
+        if keepingHover { hoverSession.hidePointer() }
+        else { finishHoverCapture() }
+        virtualPress = nil
         target = nil
         usesAutomaticToolbarVisibility = true
         sizeControl.removeFromSuperview()
@@ -277,12 +416,13 @@ final class CaptureUIController: NSObject {
         regionControl = nil
         timerControl = nil
         hint = nil
-        NSCursor.arrow.set()
+        editor.usesVirtualPointer = false
+        if !keepingHover { NSCursor.arrow.set() }
     }
 
     private func setToolbarVisible(_ visible: Bool) {
         guard let toolbar, toolbar.isVisible != visible else { return }
-        let pointer = NSEvent.mouseLocation
+        let pointer = pointerLocation
         if visible {
             toolbar.orderFrontRegardless()
         } else {
@@ -341,8 +481,9 @@ final class CaptureUIController: NSObject {
             }
         }
         onScrollInputPoint?(selectedRegion == .scrolling ? selectedScrollPoint : nil)
-        dismiss()
-        app?.activate(options: [])
+        takingHoveredSnapshot = hoverSession.isActive && canKeepHover && onCapture != nil
+        dismiss(keepingHover: takingHoveredSnapshot)
+        if !takingHoveredSnapshot { app?.activate(options: []) }
         onCapture?(mode, selectedRegion, target, marks, destination)
     }
 
@@ -479,6 +620,7 @@ final class CaptureUIController: NSObject {
         let wasFrozen = usesFrozenSelection
         let oldRegion = region
         region = newRegion
+        if !canKeepHover { useNativeInput() }
         if newRegion == .scrolling {
             target = scrollingArea()
             targetLocked = false
@@ -492,6 +634,7 @@ final class CaptureUIController: NSObject {
         let wasFrozen = usesFrozenSelection
         let oldRegion = region
         mode = newMode
+        if !canKeepHover { useNativeInput() }
         region = target == nil ? preferences.region : (mode.supports(oldRegion) ? oldRegion : .area)
         resetSelection(keepingTarget: target != nil)
         selectionSourceChanged(from: wasFrozen)
@@ -501,6 +644,7 @@ final class CaptureUIController: NSObject {
         guard delaySeconds != seconds, CaptureSessionPreferences.delays.contains(seconds) else { return }
         let wasFrozen = usesFrozenSelection
         preferences.delaySeconds = seconds
+        if !canKeepHover { useNativeInput() }
         updateModeControls()
         selectionSourceChanged(from: wasFrozen)
     }
@@ -536,7 +680,7 @@ final class CaptureUIController: NSObject {
         hoverArea = nil
         if !keepingTarget {
             targetLocked = false
-            let display = catalog.displays.first { $0.frame.contains(NSEvent.mouseLocation) } ?? hostDisplay
+            let display = catalog.displays.first { $0.frame.contains(pointerLocation) } ?? hostDisplay
             target = selectingDisplay ? display.map { .display(id: $0.id) } : nil
         }
         for (buttonRegion, button) in regionButtons {
@@ -1155,6 +1299,7 @@ final class CaptureUIController: NSObject {
     }
 
     private func showMenu(_ menu: NSMenu, from sender: NSButton) {
+        useNativeInput()
         let openedByMouse = NSApp.currentEvent?.type == .leftMouseDown || NSApp.currentEvent?.type == .leftMouseUp
         menuIsTracking = true
         menu.update()
@@ -1253,6 +1398,12 @@ final class CaptureToolbarView: NSView, NSGestureRecognizerDelegate {
         scrollView.scrollerStyle = .legacy
         scrollView.documentView = content
         addSubview(scrollView)
+    }
+
+    func scroll(by delta: CGFloat) {
+        let clip = scrollView.contentView
+        clip.scroll(to: CGPoint(x: clip.bounds.minX, y: clip.bounds.minY + delta))
+        scrollView.reflectScrolledClipView(clip)
     }
 
     func fit(within screen: CGRect) {
@@ -1411,9 +1562,12 @@ private final class SelectionOverlayView: NSView {
         controller?.pointerMoved(global(event), display: display)
     }
     override func mouseDown(with event: NSEvent) {
-        let point = global(event)
-        if controller?.editor.begin(at: point, displayID: display.id, clickCount: event.clickCount) == true { return }
-        if let panel = window as? CapturePanel, !panel.isKeyWindow { panel.makeKey() }
+        press(at: global(event), clickCount: event.clickCount, makeKey: true)
+    }
+
+    func press(at point: CGPoint, clickCount: Int, makeKey: Bool) {
+        if controller?.editor.begin(at: point, displayID: display.id, clickCount: clickCount) == true { return }
+        if makeKey, let panel = window as? CapturePanel, !panel.isKeyWindow { panel.makeKey() }
         guard controller?.usesArea == true else { controller?.clicked(point, display: display); return }
         proposedRect = controller?.proposedArea(at: point, display: display)
         areaInteractionActive = true
@@ -1431,8 +1585,10 @@ private final class SelectionOverlayView: NSView {
             }
         }
     }
-    override func mouseDragged(with event: NSEvent) {
-        if controller?.editor.isDrawing == true { controller?.editor.drag(to: global(event)); return }
+    override func mouseDragged(with event: NSEvent) { drag(to: global(event)) }
+
+    func drag(to point: CGPoint) {
+        if controller?.editor.isDrawing == true { controller?.editor.drag(to: point); return }
         guard areaInteractionActive else { return }
         if case .new = interaction, originalRect != nil {
             controller?.editor.clear()
@@ -1441,15 +1597,16 @@ private final class SelectionOverlayView: NSView {
         if controller?.capturesText == true { controller?.clearTextPreviews() }
         controller?.hideSelectionAccessoriesForDrag()
         proposedRect = nil
-        updateDrag(to: global(event))
+        updateDrag(to: point)
     }
 
-    override func mouseUp(with event: NSEvent) {
-        if controller?.editor.isDrawing == true { controller?.editor.end(at: global(event)); return }
+    override func mouseUp(with event: NSEvent) { release(at: global(event)) }
+
+    func release(at point: CGPoint) {
+        if controller?.editor.isDrawing == true { controller?.editor.end(at: point); return }
         guard areaInteractionActive else { return }
         // The release event can contain a newer pointer location than the final
         // drag event. Commit it synchronously before Return/capture can observe it.
-        let point = global(event)
         let moved = abs(point.x - dragStart.x) >= 2 || abs(point.y - dragStart.y) >= 2
         if moved, case .new = interaction, originalRect != nil { controller?.editor.clear() }
         if !moved, let proposedRect {
