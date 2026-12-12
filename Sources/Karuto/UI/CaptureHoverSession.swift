@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Darwin
 
 /// Holds the desktop pointer over the source app while Karuto draws its own pointer.
 @MainActor
@@ -25,6 +26,27 @@ final class CaptureHoverSession {
     private var pointerImage: NSImageView?
     private var cursor: NSCursor?
 
+    // Cursor hiding can report success without taking effect while the source
+    // app is active. Resolve WindowServer support at runtime so native input
+    // remains available on systems that do not provide it.
+    private static let setBackgroundCursorControl: ((Bool) -> Bool)? = {
+        typealias ConnectionID = @convention(c) () -> Int32
+        typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFBoolean) -> Int32
+        guard let library = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY) else { return nil }
+        guard let connectionSymbol = dlsym(library, "CGSMainConnectionID"),
+              let propertySymbol = dlsym(library, "CGSSetConnectionProperty") else {
+            dlclose(library)
+            return nil
+        }
+        let connectionID = unsafeBitCast(connectionSymbol, to: ConnectionID.self)
+        let setProperty = unsafeBitCast(propertySymbol, to: SetProperty.self)
+        return { enabled in
+            let connection = connectionID()
+            return setProperty(connection, connection, "SetsCursorInBackground" as CFString,
+                               enabled ? kCFBooleanTrue : kCFBooleanFalse) == 0
+        }
+    }()
+
     var isActive: Bool { tap != nil }
 
     func start(at anchor: CGPoint, displays: [CGRect], frontApp: NSRunningApplication?,
@@ -39,10 +61,19 @@ final class CaptureHoverSession {
                                           options: .defaultTap, eventsOfInterest: mask, callback: Self.filter,
                                           userInfo: Unmanaged.passUnretained(self).toOpaque()),
               let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return false }
-        guard CGAssociateMouseAndMouseCursorPosition(0) == .success else {
-            CFMachPortInvalidate(tap)
-            return false
+        var started = false
+        defer { if !started { CFMachPortInvalidate(tap) } }
+        guard CGAssociateMouseAndMouseCursorPosition(0) == .success else { return false }
+        defer {
+            if !started { _ = CGAssociateMouseAndMouseCursorPosition(1) }
         }
+        guard Self.setBackgroundCursorControl?(true) == true else { return false }
+        defer {
+            if !started { _ = Self.setBackgroundCursorControl?(false) }
+        }
+        // Disconnecting the mouse leaves the system cursor drawn at the hover point.
+        guard CGDisplayHideCursor(CGMainDisplayID()) == .success else { return false }
+        started = true
         self.tap = tap
         self.source = source
         self.bindings = bindings
@@ -68,16 +99,18 @@ final class CaptureHoverSession {
     func stop() {
         guard let tap else { return }
         self.tap = nil
+        hidePointer()
         CGEvent.tapEnable(tap: tap, enable: false)
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         self.source = nil
         CFMachPortInvalidate(tap)
         _ = CGAssociateMouseAndMouseCursorPosition(1)
+        _ = CGDisplayShowCursor(CGMainDisplayID())
+        _ = Self.setBackgroundCursorControl?(false)
         point = nil
         pressedKeys.removeAll()
         observers.forEach { $0.0.removeObserver($0.1) }
         observers.removeAll()
-        hidePointer()
         pointerPanel = nil
         pointerImage = nil
         cursor = nil
