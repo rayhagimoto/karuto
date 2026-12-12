@@ -87,14 +87,14 @@ final class FirstLaunchSetup: NSObject, NSWindowDelegate {
             refresh()
             window.makeKeyAndOrderFront(nil)
         } else {
-            let size = NSSize(width: 640, height: 480)
+            let size = NSSize(width: 640, height: 580)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                                   styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             window.title = "Set up Karuto"
             window.isMovableByWindowBackground = true
             window.isReleasedWhenClosed = false
             window.delegate = self
-            let glass = SettingsGlassSurface(opacity: 0.375, darkTint: Self.darkGlassTint)
+            let glass = SettingsGlassSurface(opacity: 0.55, darkTint: Self.darkGlassTint)
             root = KarutoWindowStyle.configure(window, size: size, surface: glass).content
             self.window = window
             refresh()
