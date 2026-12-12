@@ -112,25 +112,44 @@ pub(super) fn render(surface: &Surface, _: &mut Cx<Surface>) -> El {
                     rune::Pixels::from_rgba(layer.width(), layer.height(), layer.into_raw());
                 canvas = canvas.child(at(el().pixels(&pixels), area, screen));
             }
+            let selected_text = editor.selected_text_box();
+            let text_box = editor
+                .draft
+                .as_ref()
+                .filter(|mark| mark.tool == Tool::Text)
+                .map(crate::model::Mark::rect)
+                .or(selected_text);
             if session.countdown.is_none()
                 && !editor.is_typing()
-                && let Some(mark) = editor.draft.as_ref().filter(|mark| mark.tool == Tool::Text)
+                && let Some(box_rect) =
+                    text_box.filter(|rect| rect.width > 1.0 && rect.height > 1.0)
             {
-                let box_rect = mark.rect();
-                if box_rect.width > 1.0 && box_rect.height > 1.0 {
-                    let frame = Rect::new(
-                        area.x + box_rect.x,
-                        area.y + box_rect.y,
-                        box_rect.width,
-                        box_rect.height,
-                    );
-                    canvas = canvas.child(at(
-                        el().key("text-draft-outline")
-                            .border(1.0, Color::WHITE)
-                            .shadow(0.0, 2.0, Color::BLACK.alpha(0.86)),
-                        frame,
-                        screen,
-                    ));
+                let frame = Rect::new(
+                    area.x + box_rect.x,
+                    area.y + box_rect.y,
+                    box_rect.width,
+                    box_rect.height,
+                );
+                let outline = el().key("text-box-outline").border(1.0, Color::WHITE);
+                let outline = if selected_text.is_some() {
+                    outline
+                } else {
+                    outline.shadow(0.0, 2.0, Color::BLACK.alpha(0.86))
+                };
+                canvas = canvas.child(at(outline, frame, screen));
+                if selected_text.is_some() {
+                    for (index, point) in frame.handles().into_iter().enumerate() {
+                        let size = HANDLE_SIZE - 2.0;
+                        let handle =
+                            Rect::new(point.x - size / 2.0, point.y - size / 2.0, size, size);
+                        canvas = canvas.child(at(
+                            el().key(format!("text-handle-{index}"))
+                                .fill(Color::WHITE)
+                                .border(1.0, Color::BLACK.alpha(0.65)),
+                            handle,
+                            screen,
+                        ));
+                    }
                 }
             }
             if session.countdown.is_none() {

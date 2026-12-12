@@ -864,7 +864,12 @@ fn drag(surface: &mut Surface, event: &mut rune::Drag, tx: &mut Tx) {
             Surface::request_picker_keys(&surface.handles.lock().unwrap(), &display.name);
             session.keyboard_display.clone_from(&display.name);
         }
-        if session.selection.region.uses_area() && session.selection.bounds != rect(display.rect) {
+        let editor = &session.selection.editor;
+        let text_box_active = editor.is_typing() || editor.selected_text_box().is_some();
+        if session.selection.region.uses_area()
+            && session.selection.bounds != rect(display.rect)
+            && !text_box_active
+        {
             session.selection.rect = None;
             session.selection.editor = Default::default();
             session.selection.bounds = rect(display.rect);
@@ -899,9 +904,12 @@ fn drag(surface: &mut Surface, event: &mut rune::Drag, tx: &mut Tx) {
                 }
             }
             Phase::Up => {
-                if session.selection.editor.is_drawing() {
+                if session.selection.editor.handles_pointer_release() {
                     if let Some(area) = session.selection.rect {
                         session.selection.editor.release(point, area);
+                        if let Some(deadline) = session.selection.editor.text_deselect_at() {
+                            tx.wake_after(deadline.saturating_duration_since(Instant::now()));
+                        }
                     }
                 } else {
                     confirm = session.selection.release_drag(point);
@@ -982,6 +990,16 @@ fn poll(surface: &mut Surface, _: f64, tx: &mut Tx) -> bool {
             }
             tx.wake_after(remaining);
         }
+        return false;
+    }
+    if let Some(deadline) = session.selection.editor.text_deselect_at() {
+        let now = Instant::now();
+        if session.selection.editor.expire_text_deselect(now) {
+            drop(session);
+            surface.redraw();
+            return true;
+        }
+        tx.wake_after(deadline.saturating_duration_since(now));
         return false;
     }
     if !session.working {
