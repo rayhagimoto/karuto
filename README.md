@@ -12,7 +12,7 @@ A lightweight, local-first capture utility for macOS. Capture screenshots, recor
 
 Press **Control–Shift–2** to open the toolbar. Capture a window or display, drag out an area, or click a suggested window outline. After you release the mouse, the selection shows its width and height in points. Click either value to resize precisely.
 
-![Area capture with the Cedar Basin trail map selected and the compact toolbar beneath it](assets/screenshots/capture-toolbar-compact-dark.png)
+![Karuto’s capture toolbar below a selection of a paper lantern and oak bench](assets/screenshots/capture-toolbar-light.png)
 
 The translucent toolbar groups Snapshot and Screen Recording, capture regions, and tools. Choose Area, Fullscreen, Window, or Scrolling with the region icons. Press **Command–R** to select the last captured rectangle for adjustment. The clock opens the timer, the gear opens Capture options, and the × cancels capture. Hover over any icon to see its name.
 
@@ -33,13 +33,13 @@ Press **Return** to confirm a selection. The gear menu also offers **Capture**, 
 
 Copy and Save are available with Instant Capture off. Turn **Instant Capture** on to capture on mouse release, or choose **Annotate after selection** in Capture options to keep one selection open for markup. Choose **Freeze Display** to select from a still frame. Snapshot and Screen Recording remember their own region and timer. Scrolling is temporary. The next ordinary capture opens the last regular snapshot region, or Area by default. In **Settings → Keyboard Shortcuts**, assign shortcuts to open Area, Window, Fullscreen, Scrolling, or Screen Recording directly. **Capture Previous Area** can also be assigned a global shortcut to repeat a capture directly.
 
-For untimed snapshots, Karuto keeps the pointer over the original app while its crosshair moves. This preserves hover effects with either live or frozen selection when macOS allows Karuto to intercept input. Confirm with your capture shortcut, Instant Capture, or the annotation palette’s checkmark. Native menus, text editing, and dimension fields return pointer control to the overlay.
+For untimed snapshots, Karuto keeps the pointer over the original app while its crosshair moves. This preserves hover effects with either live or frozen selection when macOS allows Karuto to intercept input and hide the system pointer in the background. Confirm with your capture shortcut, Instant Capture, or the annotation palette’s checkmark. Native menus, text editing, and dimension fields return pointer control to the overlay.
 
 ### Annotate before capture
 
 Draw with the pen, highlighter, arrow, rectangle, or ellipse. Use numbered circles to mark steps and Mosaic to pixelate detail. With the Text tool, click to place a text box or drag to size it before typing. Move a finished box by dragging it, resize it with a handle, or double-click to edit it. **Command–B**, **Command–I**, and **Command–U** toggle bold, italic, and underline. Use **⌘⇧L**, **⌘⇧E**, or **⌘⇧R** to align the box left, center, or right. Hover over a formatting control to see its current shortcut. Configure text shortcuts in **Settings → Keyboard Shortcuts → Annotation text editor**. **Escape** finishes text editing and leaves the box selected. **Shift–Return** inserts a line break. Undo and redo with **Command–Z** and **Command–Shift–Z**.
 
-![Trail map with numbered callouts, a pixelated field, and the text formatting panel open](assets/screenshots/area-annotations.png)
+![Area selection with annotations over the lantern and bench illustration](assets/screenshots/area-annotations.png)
 
 Click the sliders icon beside the checkmark to open **Annotation palette size**. It uses the same nine stops. Karuto remembers the palette and capture toolbar sizes separately.
 
@@ -49,15 +49,15 @@ Click the sliders icon beside the checkmark to open **Annotation palette size**.
 
 Press **O** to highlight recognizable text in an area, window, or display. For an area selection, click the text-viewfinder icon in the selection toolbar to toggle recognition. The highlighted icon indicates that text recognition is on. Double-click a word to copy it, drag across a passage and press **Command–C**, or press **Return** to copy all recognized text. The overlay stays open, so you can copy another passage without taking a screenshot. Requires a Mac with Live Text support.
 
-![Live Text with the words Cedar Basin selected in the trail guide and text recognition active in the selection toolbar](assets/screenshots/inline-ocr.png)
+![Karuto’s Live Text overlay on a short materials list](assets/screenshots/inline-ocr.png)
 
 ### Capture a scrolling page
 
 Choose the **Scrolling** icon (a document with a down arrow), select a pane in a browser or Mac app, and let Karuto scroll downward. You can move the pointer outside the pane during automatic capture. Keep its window visible and frontmost. It checks which content moves, outlines the verified region, and stitches overlapping frames into one PNG. Choose **Scroll Manually** to use your trackpad, mouse wheel, or scrolling shortcuts. Use **Up** and **Down** by default or change them in Keyboard Shortcuts. Scroll down to add content, then choose **Finish**. If Karuto can’t verify a single moving pane, choose **Adjust Area**. With macOS Accessibility access, Karuto directs scrolling shortcuts to the selected pane and paces fast wheel or trackpad input as frames arrive. Automatic scrolling and pane suggestions also use this access.
 
-![Scrolling capture showing the verified portion of a trail guide, the stitched height, and the Finish and Scroll Manually controls](assets/screenshots/scrolling-capture.png)
+![Karuto stitching a scrolling lookbook with a paper lantern, ceramic vase, and folded linen](assets/screenshots/scrolling-capture.png)
 
-[Open the full stitched guide (PNG)](assets/screenshots/scrolling-result.png)
+[Open the full stitched lookbook (PNG)](assets/screenshots/scrolling-result.png)
 
 ### Record the screen
 
@@ -65,13 +65,17 @@ Record an area, window, or display to H.264 MP4. Pick **30, 60, or 120 fps** in 
 
 The red outline marks what Karuto is recording and follows the selected window when it moves or resizes. Click the microphone or speaker button in the recording overlay to mute or unmute that source. You can open the capture toolbar to take a screenshot during a recording.
 
-<img src="assets/screenshots/recording-setup.png" width="480" alt="Karuto’s recording setup with 1080p, 120 fps, system audio, and the pointer selected">
+<img src="assets/screenshots/recording-setup.png" width="480" alt="Karuto’s Screen Recording setup with independent system audio, microphone, and pointer controls">
+
+[![Karuto recording the lookbook, with a red recording outline and the stop control visible](assets/screenshots/recording-capture.png)](assets/screenshots/recording-demo.mp4)
+
+[Watch the lookbook scroll recorded with Karuto (MP4)](assets/screenshots/recording-demo.mp4)
 
 ### Use the capture preview
 
 Copy, save, reveal, or trash a screenshot from its corner preview. Drag a capture into another app or open a recording in your default player. Settings control how long previews stay visible, whether screenshots and scrolling screenshots save automatically, and whether they copy to the clipboard. Scrolling screenshots save automatically by default.
 
-<img src="assets/screenshots/result-preview.png" width="308" alt="Corner preview of an annotated map with its PNG dimensions, file size, and action buttons">
+<img src="assets/screenshots/result-preview.png" width="308" alt="Corner preview of the annotated lantern illustration with PNG details and action buttons">
 
 ### Customize Karuto
 
