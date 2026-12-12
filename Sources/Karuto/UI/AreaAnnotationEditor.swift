@@ -54,6 +54,8 @@ final class AreaAnnotationEditor: NSObject {
     private var textEditor: AnnotationTextEditor?
     private var textStyle = AnnotationTextStyle()
     private var selectedText: Int?
+    private var textBackgroundPressed = false
+    private var textDeselectTask: Task<Void, Never>?
     private var replacing: Int?
     private struct TextDrag {
         let origin: CGPoint
@@ -65,6 +67,7 @@ final class AreaAnnotationEditor: NSObject {
     private let handles = CAShapeLayer()
     var isTyping: Bool { textEditor != nil }
     var isDrawing: Bool { draft != nil }
+    var handlesPointerRelease: Bool { isDrawing || textBackgroundPressed }
     var canUndo: Bool { !history.isEmpty || isDrawing }
     var canRedo: Bool { !undone.isEmpty }
     func isPaletteWindow(_ window: NSWindow) -> Bool { palette === window }
@@ -140,6 +143,7 @@ final class AreaAnnotationEditor: NSObject {
 
     func clear() {
         guard target != nil else { return }
+        cancelTextDeselect()
         sampling?.cancel()
         sampling = nil
         grid = nil
@@ -201,13 +205,18 @@ final class AreaAnnotationEditor: NSObject {
 
     func begin(at point: CGPoint, displayID: UInt32, clickCount: Int = 1) -> Bool {
         guard tool != .select, case .area(let id, _) = target else { return false }
+        cancelTextDeselect()
+        let wasTyping = isTyping
         finishText()
-        guard displayID == id, rect.contains(point) else { return true }
-        let p = local(point)
+        let insideArea = displayID == id && rect.contains(point)
         if tool == .text {
-            beginText(at: p, clickCount: clickCount)
+            if wasTyping && clickCount < 2 { return true }
+            if insideArea { beginText(at: local(point), clickCount: clickCount) }
+            else { textBackgroundPressed = selectedText != nil }
             return true
         }
+        guard insideArea else { return true }
+        let p = local(point)
         let label = tool == .counter ? String(marks.lazy.filter { $0.tool == .counter }.count + 1) : ""
         draft = AreaAnnotation(tool: tool, color: color, start: p, end: p, label: label)
         previewDraft()
@@ -258,6 +267,11 @@ final class AreaAnnotationEditor: NSObject {
     }
 
     func end(at point: CGPoint) {
+        if textBackgroundPressed {
+            textBackgroundPressed = false
+            scheduleTextDeselect()
+            return
+        }
         guard !isTyping, draft != nil else { return }
         drag(to: point)
         if var mark = draft, mark.tool == .text, replacing == nil {
@@ -305,6 +319,7 @@ final class AreaAnnotationEditor: NSObject {
     }
 
     func cancelDraft() {
+        cancelTextDeselect()
         textEditor?.close()
         textEditor = nil
         textDrag = nil
@@ -334,6 +349,7 @@ final class AreaAnnotationEditor: NSObject {
     }
 
     private func apply(_ change: Change, forward: Bool) {
+        cancelTextDeselect()
         let remove = forward ? change.before : change.after
         let insert = forward ? change.after : change.before
         if remove != nil { marks.remove(at: change.index) }
@@ -542,6 +558,10 @@ final class AreaAnnotationEditor: NSObject {
     private func beginText(at point: CGPoint, clickCount: Int) {
         let handle = handleHit(at: point)
         let hit = handle != nil ? selectedText : textHit(at: point)
+        if hit == nil && selectedText != nil && clickCount < 2 {
+            textBackgroundPressed = true
+            return
+        }
         selectedText = hit
         replacing = hit
         if let hit {
@@ -557,6 +577,29 @@ final class AreaAnnotationEditor: NSObject {
             draft = AreaAnnotation(tool: .text, color: color, start: point, end: point, textStyle: textStyle)
             updateBoxOutline()
         }
+    }
+
+    private func scheduleTextDeselect() {
+        textDeselectTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(50)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            self?.deselectText()
+        }
+    }
+
+    private func cancelTextDeselect() {
+        textBackgroundPressed = false
+        textDeselectTask?.cancel()
+        textDeselectTask = nil
+    }
+
+    @discardableResult
+    func deselectText() -> Bool {
+        guard selectedText != nil, !isTyping else { return false }
+        selectedText = nil
+        cancelDraft()
+        return true
     }
 
     private func draggedBox(_ drag: TextDrag, to point: CGPoint) -> CGRect {

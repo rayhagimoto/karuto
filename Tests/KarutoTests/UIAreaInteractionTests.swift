@@ -686,6 +686,8 @@ struct UIAreaInteractionTests {
         let another = CGPoint(x: 115, y: 145)
         fixture.send(.leftMouseDown, at: another)
         fixture.send(.leftMouseUp, at: another)
+        fixture.send(.leftMouseDown, at: another, clickCount: 2)
+        fixture.send(.leftMouseUp, at: another, clickCount: 2)
         let nextInput = try annotationTextView()
         nextInput.insertText("Second", replacementRange: nextInput.selectedRange())
         #expect(try fixture.controller.handleKeyEvent(annotationKey(36, "\r", in: nextInput)))
@@ -716,6 +718,74 @@ struct UIAreaInteractionTests {
         #expect(editor.marks == [original])
         editor.redo()
         #expect(editor.marks == [moved])
+    }
+
+    @Test func outsideTextClicksAndEscapeAdvanceThroughSelectionModes() async throws {
+        let fixture = Fixture()
+        defer { fixture.controller.dismiss() }
+        fixture.controller.instantCapture = false
+        let origin = CGPoint(x: 60, y: 80)
+        fixture.send(.leftMouseDown, at: origin)
+        fixture.send(.leftMouseUp, at: CGPoint(x: 540, y: 450))
+        let editor = fixture.controller.editor
+        editor.select(.text)
+
+        func click(_ point: CGPoint, count: Int = 1) {
+            fixture.send(.leftMouseDown, at: point, clickCount: count)
+            fixture.send(.leftMouseUp, at: point, clickCount: count)
+        }
+        func corner(of mark: AreaAnnotation) -> CGPoint {
+            fixture.window.convertPoint(toScreen: CGPoint(x: origin.x + mark.rect.minX, y: origin.y + mark.rect.maxY))
+        }
+        func selected(_ mark: AreaAnnotation) -> Bool {
+            editor.cursor(at: corner(of: mark)) === NSCursor.crosshair
+        }
+
+        let first = CGPoint(x: 95, y: 365)
+        let blank = CGPoint(x: 130, y: 155)
+        click(first)
+        let input = try annotationTextView()
+        input.insertText("First", replacementRange: input.selectedRange())
+
+        click(blank)
+        let mark = try #require(editor.marks.first)
+        #expect(!editor.isTyping && !editor.isDrawing)
+        #expect(selected(mark))
+        try await Task.sleep(for: .milliseconds(75))
+        #expect(selected(mark))
+
+        click(blank)
+        #expect(selected(mark))
+        #expect(!editor.isTyping)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while selected(mark), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!selected(mark))
+        #expect(editor.marks == [mark])
+
+        click(blank)
+        let second = try annotationTextView()
+        second.insertText("Second", replacementRange: second.selectedRange())
+        #expect(fixture.controller.handleShortcut(.cancelCapture))
+        let secondMark = try #require(editor.marks.last)
+        #expect(secondMark.label == "Second" && selected(secondMark))
+        #expect(fixture.controller.handleShortcut(.cancelCapture))
+        #expect(!selected(secondMark))
+        #expect(editor.marks == [mark, secondMark])
+        #expect(fixture.cancellations == 0)
+
+        click(CGPoint(x: origin.x + mark.rect.midX, y: origin.y + mark.rect.midY))
+        #expect(selected(mark))
+        let third = CGPoint(x: 390, y: 270)
+        click(third)
+        click(third, count: 2)
+        #expect(editor.isTyping)
+        let thirdInput = try annotationTextView()
+        #expect(thirdInput.string.isEmpty)
+        try await Task.sleep(for: .milliseconds(75))
+        #expect(editor.isTyping)
+        #expect(editor.marks == [mark, secondMark])
     }
 
     @Test func drawingATextBoxEntersRegularTextAndHandlesStandardShortcuts() throws {
