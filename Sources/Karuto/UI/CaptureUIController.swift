@@ -861,7 +861,6 @@ final class CaptureUIController: NSObject {
 
     private func makeToolbar(on display: CaptureDisplay) {
         let root = CaptureToolbarView(frame: .zero)
-        root.appearance = NSAppearance(named: .darkAqua)
         root.autoresizingMask = [.width, .height]
         root.setAccessibilityElement(true)
         root.setAccessibilityRole(.group)
@@ -871,10 +870,8 @@ final class CaptureUIController: NSObject {
             self?.updateSizeControl()
         }
         let content = NSView()
-        let surface = CaptureSurface(interactive: false)
+        let surface = CaptureSurface(interactive: false, strongBackdrop: true)
         content.addSubview(surface)
-        surface.contentView.wantsLayer = true
-        surface.contentView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
         let row = NSStackView()
         row.alignment = .centerY
         surface.contentView.addSubview(row)
