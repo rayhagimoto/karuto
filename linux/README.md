@@ -33,6 +33,10 @@ After saving, run `hyprctl reload` and check `hyprctl configerrors`.
 
 Drag to select an area, release to adjust it, and press Return to confirm. Use the toolbar for display, window and scrolling targets or switch to Record. Tab hides or shows the toolbar. Escape unwinds the active selection. The × closes the picker. Use the gear menu to choose Freeze Display. With Freeze enabled and the timer off, selection uses a frame captured before the overlay opens. Live capture samples the scene when you confirm.
 
+Turn on **Freeze Display** before opening the picker to keep the pixels of a hovered tooltip or menu in the screenshot. In live mode, the Wayland compositor gives pointer focus to the picker while it accepts selection input, so the source app can drop its hover state. [Wayland relative pointer events](https://wayland.app/protocols/relative-pointer-unstable-v1) also follow pointer focus.
+
+With the Text tool, click blank space to start a box when nothing is selected. Click outside an active edit to commit the text and show its move and resize handles. With those handles visible, click blank space or press Escape to deselect, or double-click blank space to create another box.
+
 ```sh
 karuto capture area
 karuto capture record

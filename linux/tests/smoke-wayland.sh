@@ -318,6 +318,52 @@ wait_for_pixel "$staging/after-cancel.png" 50 10 'srgb(67,189,87)'
 exports=("$staging/cancel"/*.png)
 (( ${#exports[@]} == 0 )) || fail 'Escape saved a PNG'
 
+# Text editing needs the original logical scale for the palette coordinates below.
+output=HEADLESS-2
+origin_x=-960
+scale=1
+sway_command "output $output bg #b95631 solid_color"
+wait_for_pixel "$staging/before-text.png" 370 290 'srgb(185,86,49)'
+launch text false true
+wait_for_shade text
+move_pointer 200 160
+button_pointer down
+move_pointer 700 470
+button_pointer up
+wait_for_pixel "$staging/text-area.png" 370 290 'srgb(185,86,49)'
+
+click_pointer() {
+  move_pointer "$1" "$2"
+  button_pointer down
+  button_pointer up
+}
+
+# The ninth palette control (Text) sits just above the selected area.
+click_pointer 434 130
+click_pointer 260 240
+wait_for_pixel "$staging/text-edit.png" 360 240 'srgb(122,162,247)'
+wtype 'First caption'
+click_pointer 300 375
+wait_for_pixel "$staging/text-selected.png" 360 240 'srgb(255,255,255)'
+click_pointer 300 375
+wait_for_pixel "$staging/text-deselected.png" 360 240 'srgb(185,86,49)'
+
+click_pointer 280 250
+wait_for_pixel "$staging/text-reselected.png" 360 240 'srgb(255,255,255)'
+move_pointer 425 378
+printf 'down\nup\ndown\nup\n' >&"$pointer_input"
+wait_for_pixel "$staging/text-second-edit.png" 525 378 'srgb(122,162,247)'
+wtype 'Second caption'
+wtype -k Escape
+wait_for_pixel "$staging/text-second-selected.png" 525 378 'srgb(255,255,255)'
+wtype -k Escape
+wait_for_pixel "$staging/text-second-deselected.png" 525 378 'srgb(185,86,49)'
+click_pointer 260 425
+wait_for_pixel "$staging/text-third-edit.png" 360 425 'srgb(122,162,247)'
+wtype -k Escape -s 100 -k Escape -s 100 -k Escape
+wait_for_exit
+printf 'Passed text editing, movement, double-click creation, and Escape checks.\n'
+
 if [[ ${KARUTO_TEST_RECORDING:-0} == 1 ]]; then
   output=HEADLESS-2
   origin_x=-960

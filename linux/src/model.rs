@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 pub const TIMER_DELAYS: [u32; 5] = [0, 1, 3, 5, 10];
 pub const SHADE_OPACITY: f32 = 0.34;
@@ -977,6 +978,8 @@ impl Selection {
     pub fn cancel(&mut self) -> bool {
         if self.editor.is_typing() {
             self.editor.finish_text();
+        } else if self.editor.deselect_text() {
+            return false;
         } else if self.editor.is_drawing() {
             self.editor.cancel_draft();
         } else if self.drag.take().is_some() || self.rect.is_some() {
@@ -1167,6 +1170,8 @@ pub struct Editor {
     undone: Vec<Change>,
     replacing: Option<usize>,
     text_drag: Option<TextDrag>,
+    text_background_pressed: bool,
+    text_deselect_at: Option<Instant>,
     text_style: TextStyle,
     typing_frame: Option<Rect>,
 }
@@ -1212,6 +1217,45 @@ impl Editor {
         self.draft.is_some()
     }
 
+    pub fn selected_text_box(&self) -> Option<Rect> {
+        if self.tool != Tool::Text || self.is_typing() {
+            return None;
+        }
+        let index = self.selected_text?;
+        if self.replacing == Some(index) {
+            self.draft.as_ref().map(Mark::rect)
+        } else {
+            self.marks.get(index).map(Mark::rect)
+        }
+    }
+
+    pub fn handles_pointer_release(&self) -> bool {
+        self.is_drawing() || self.text_background_pressed
+    }
+
+    pub fn text_deselect_at(&self) -> Option<Instant> {
+        self.text_deselect_at
+    }
+
+    pub fn expire_text_deselect(&mut self, now: Instant) -> bool {
+        self.text_deselect_at
+            .is_some_and(|deadline| now >= deadline)
+            && self.deselect_text()
+    }
+
+    fn clear_text_click(&mut self) {
+        self.text_background_pressed = false;
+        self.text_deselect_at = None;
+    }
+
+    fn deselect_text(&mut self) -> bool {
+        if self.tool != Tool::Text || self.is_typing() || self.selected_text.take().is_none() {
+            return false;
+        }
+        self.cancel_draft();
+        true
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.history.is_empty() || self.is_drawing()
     }
@@ -1238,8 +1282,15 @@ impl Editor {
         if self.tool == Tool::Select {
             return false;
         }
+        self.clear_text_click();
+        let was_typing = self.is_typing();
         self.finish_text();
+        if was_typing {
+            // A click away from the text input commits it and selects the box for movement.
+            return true;
+        }
         if !selection.contains(point) {
+            self.text_background_pressed = self.selected_text_box().is_some();
             return true;
         }
         let point = point.delta(Point::new(selection.x, selection.y));
@@ -1254,6 +1305,10 @@ impl Editor {
                     .iter()
                     .rposition(|mark| mark.tool == Tool::Text && mark.rect().contains(point))
             };
+            if hit.is_none() && self.selected_text.is_some() && click_count < 2 {
+                self.text_background_pressed = true;
+                return true;
+            }
             self.selected_text = hit;
             if let Some(index) = hit {
                 let draft = self.marks[index].clone();
@@ -1316,6 +1371,11 @@ impl Editor {
     }
 
     pub fn release(&mut self, point: Point, selection: Rect) {
+        if self.text_background_pressed {
+            self.text_background_pressed = false;
+            self.text_deselect_at = Some(Instant::now() + Duration::from_millis(50));
+            return;
+        }
         if self.is_typing() {
             return;
         }
@@ -1424,6 +1484,7 @@ impl Editor {
     }
 
     pub fn cancel_draft(&mut self) {
+        self.clear_text_click();
         self.typing_frame = None;
         self.text_drag = None;
         self.replacing = None;
@@ -1438,6 +1499,7 @@ impl Editor {
         let Some(change) = self.history.pop() else {
             return false;
         };
+        self.clear_text_click();
         change.apply(&mut self.marks, false);
         self.selected_text = change
             .before
@@ -1455,6 +1517,7 @@ impl Editor {
         let Some(change) = self.undone.pop() else {
             return false;
         };
+        self.clear_text_click();
         change.apply(&mut self.marks, true);
         self.selected_text = change
             .after
@@ -1614,6 +1677,69 @@ mod tests {
         assert!(editor.marks.is_empty());
         assert!(editor.undo());
         assert_eq!(editor.marks[0].label, "Title\nSubtitle");
+    }
+
+    #[test]
+    fn text_background_clicks_and_escape_unwind_editing_and_movement() {
+        let area = Rect::new(-350.0, 20.0, 300.0, 260.0);
+        let first = Point::new(-330.0, 40.0);
+        let blank = Point::new(-310.0, 130.0);
+        let second_blank = Point::new(-240.0, 205.0);
+        let mut selection = Selection::new(OUTPUT, Preferences::default());
+        assert!(selection.recall(area));
+        selection.select_tool(Tool::Text);
+        let editor = &mut selection.editor;
+
+        assert!(editor.begin(first, area, 1));
+        editor.release(first, area);
+        assert!(editor.is_typing());
+        editor.set_text("First caption".into());
+
+        assert!(editor.begin(blank, area, 1));
+        assert!(!editor.handles_pointer_release());
+        assert!(!editor.is_typing());
+        let mark = editor.marks[0].clone();
+        assert_eq!(mark.label, "First caption");
+        assert_eq!(editor.selected_text_box(), Some(mark.rect()));
+        assert_eq!(editor.text_deselect_at(), None);
+
+        assert!(editor.begin(blank, area, 1));
+        assert!(editor.handles_pointer_release());
+        assert_eq!(editor.text_deselect_at(), None);
+        editor.release(blank, area);
+        let deadline = editor.text_deselect_at().unwrap();
+        assert!(!editor.expire_text_deselect(deadline - Duration::from_millis(1)));
+        assert_eq!(editor.selected_text_box(), Some(mark.rect()));
+        assert!(editor.expire_text_deselect(deadline));
+        assert_eq!(editor.selected_text_box(), None);
+        assert_eq!(editor.marks, [mark.clone()]);
+
+        assert!(editor.begin(blank, area, 1));
+        editor.release(blank, area);
+        editor.set_text("Second caption".into());
+        assert!(!selection.cancel());
+        assert!(selection.editor.selected_text_box().is_some());
+        assert!(!selection.cancel());
+        assert_eq!(selection.editor.selected_text_box(), None);
+        assert_eq!(selection.rect, Some(area));
+
+        let editor = &mut selection.editor;
+        let inside = Point::new(
+            area.x + mark.rect().center().x,
+            area.y + mark.rect().center().y,
+        );
+        assert!(editor.begin(inside, area, 1));
+        editor.release(inside, area);
+        assert_eq!(editor.selected_text_box(), Some(mark.rect()));
+        assert!(editor.begin(second_blank, area, 1));
+        editor.release(second_blank, area);
+        let cancelled_deadline = editor.text_deselect_at().unwrap();
+        assert!(editor.begin(second_blank, area, 2));
+        editor.release(second_blank, area);
+        assert!(!editor.expire_text_deselect(cancelled_deadline));
+        assert!(editor.is_typing());
+        assert_eq!(editor.draft.as_ref().unwrap().label, "");
+        assert_eq!(editor.marks.len(), 2);
     }
 
     #[test]
