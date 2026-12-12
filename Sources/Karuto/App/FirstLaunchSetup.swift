@@ -44,6 +44,9 @@ final class FirstLaunchSetup: NSObject, NSWindowDelegate {
         return NSColor(srgbRed: 102 / 255, green: 68 / 255, blue: 146 / 255, alpha: 1)
     }
     private static let darkGlassTint = NSColor(srgbRed: 24 / 255, green: 24 / 255, blue: 37 / 255, alpha: 1)
+    private static let accentButtonText = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? darkGlassTint : .white
+    }
     private let settings: AppSettings
     private let support: any SetupSupporting
     private let captureShortcut: () -> ShortcutBinding?
@@ -229,13 +232,18 @@ final class FirstLaunchSetup: NSObject, NSWindowDelegate {
             card.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
         }
         func button(_ title: String, primary: Bool = false, enabled: Bool = true, action: @escaping (FirstLaunchSetup) -> Void) {
-            let button = ClosureButton(title: title) { [weak self] in
+            let button = OnboardingPillButton(title: title, tint: primary ? Self.accent : .labelColor,
+                                             fillOpacity: primary ? 0.80 : 0.25) { [weak self] in
                 if let self { action(self) }
             }
             styleSettingsButton(button)
             if primary {
                 button.keyEquivalent = "\r"
-                button.bezelColor = Self.accent
+                if enabled {
+                    button.attributedTitle = NSAttributedString(string: title, attributes: [
+                        .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: Self.accentButtonText
+                    ])
+                }
             }
             button.isEnabled = enabled
             footer.addArrangedSubview(button)
@@ -334,5 +342,43 @@ final class FirstLaunchSetup: NSObject, NSWindowDelegate {
         settings.firstLaunchStep = .finished
         window?.close()
         if capture { openCapture() }
+    }
+}
+
+@MainActor
+private final class OnboardingPillButton: ClosureButton {
+    private let tint: NSColor
+    private let fillOpacity: CGFloat
+
+    init(title: String, tint: NSColor, fillOpacity: CGFloat, handler: @escaping () -> Void) {
+        self.tint = tint
+        self.fillOpacity = fillOpacity
+        super.init(title: title, handler: handler)
+        isBordered = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var intrinsicContentSize: NSSize {
+        let titleWidth = (title as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 13)]).width
+        return NSSize(width: ceil(titleWidth) + 24, height: 32)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        tint.withAlphaComponent(isEnabled ? fillOpacity : 0.10).setFill()
+        let pill = pillPath(in: bounds)
+        pill.fill()
+        if isHighlighted {
+            tint.withAlphaComponent(0.55).setStroke()
+            pillPath(in: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
+        }
+        super.draw(dirtyRect)
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { pillPath(in: bounds).fill() }
+
+    private func pillPath(in rect: NSRect) -> NSBezierPath {
+        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
     }
 }
