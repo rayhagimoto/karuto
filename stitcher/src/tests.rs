@@ -422,7 +422,7 @@ fn dropping_session_removes_scratch() {
 
 #[test]
 fn ffi_null_input_returns_terminated_error() {
-    let mut error = [0i8; 8];
+    let mut error = [0 as c_char; 8];
     let mut progress = Progress {
         width: 0,
         height: 0,
