@@ -15,8 +15,8 @@ Give the lookbook an ivory canvas and broad margins. Use a short charcoal bar an
 | Select and capture | `assets/screenshots/japandi/toolbar-size-slider.png` | Use the same page and region. Open Capture options and show Toolbar size at 1.41× if it can be set reliably. Crop tight enough to read the slider while retaining the associated toolbar. |
 | Annotate before capture | `assets/screenshots/japandi/area-annotations.png` | Annotate the lantern composition. Use spare mauve marks such as a numbered callout and ellipse. Show Mosaic or text formatting where it fits without obscuring the illustration. Describe only the visible tools in the alt text. |
 | Annotate before capture | `assets/screenshots/japandi/annotation-palette-size.png` | Show the palette's own size menu in the same selection, with nearby controls visible. Keep any 1.41× claim consistent with the displayed value. |
-| Copy text directly from the screen | `assets/screenshots/japandi/inline-ocr.png` | Use a warm-paper materials card containing “White oak”, “Rice paper”, and “Natural linen”. Select one phrase with the actual OCR overlay and keep the text and selection legible. |
-| Capture a scrolling page | `assets/screenshots/japandi/scrolling-demo.mp4` | Move through the lantern, vase, and linen in a fixed viewport, with Karuto’s scrolling controls and capture bounds visible. Use the stitched lookbook as the source. |
+| Copy text directly from the screen | `assets/screenshots/japandi/ocr-demo.mp4` | Frame the materials card and capture toolbar at its default position. Show the Area drag, selection border, and annotation palette. Click Recognize Text, double-click “Materials” to show the native word selection, then press Return. Verify both clipboard results. Ease the pointer between targets, show each press, and caption word selection and Copy All in the top right. |
+| Capture a scrolling page | `assets/screenshots/japandi/scrolling-demo.mp4` | Open the lookbook without the recording query and select the moving area in Scrolling mode. Film Karuto’s live Automatic scrolling panel and verified pane outline through completion. End the demo with the PNG saved by that take. |
 | Record the screen | `assets/screenshots/japandi/recording-demo.mp4` | Open on the native recording dialog with the Default 8 Mbps preset, 30 fps, and audio off. Continue with the Karuto recording of the lookbook from the lantern to the linen. |
 | Use the capture preview | `assets/screenshots/japandi/capture-preview-demo.mp4` | Start with the full staged desktop and a lookbook selection. Confirm the screenshot, let the native preview appear, then zoom in and animate the pointer over Copy, Save, Open in Finder, and Delete. |
 | Customize Karuto | `assets/screenshots/japandi/settings-appearance-current.png` and `settings-shortcuts-current.png` | Show explicit Light appearance in the first window and representative shortcuts plus the macOS shortcut guidance in the second. Align their crop, margins, and scale. Keep tap targets and labels readable. |
@@ -54,7 +54,7 @@ ffprobe -v error -show_entries stream=codec_type,codec_name,width,height:format=
   -of json "$output_dir/recording-demo.mp4"
 ```
 
-For the stitched PNG, reopen the fixture without the recording query and return to the top. Keep its viewport visible and frontmost. Select a rectangle inside the browser content, and substitute its display ID and bounds in the following command.
+For an independent stitch check from the CLI, reopen the fixture without the recording query and return to the top. Keep its viewport visible and frontmost. Select a rectangle inside the moving browser content and substitute its display ID and bounds.
 
 ```sh
 scripts/karuto scroll --area DISPLAY_ID X Y WIDTH HEIGHT --duration 30 \

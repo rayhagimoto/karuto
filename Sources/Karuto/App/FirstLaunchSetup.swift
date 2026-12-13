@@ -49,6 +49,7 @@ final class FirstLaunchSetup: NSObject, NSWindowDelegate {
     }
     private let settings: AppSettings
     private let support: any SetupSupporting
+    private let skipsSetup: Bool
     private let captureShortcut: () -> ShortcutBinding?
     private let openCapture: () -> Void
     private var window: NSWindow?
@@ -59,22 +60,23 @@ final class FirstLaunchSetup: NSObject, NSWindowDelegate {
     private var openedKeyboardSettings = false
     private var message: NSTextField?
 
-    init(settings: AppSettings, support: any SetupSupporting,
+    init(settings: AppSettings, support: any SetupSupporting, skipsSetup: Bool = false,
          captureShortcut: @escaping () -> ShortcutBinding?, openCapture: @escaping () -> Void) {
         self.settings = settings
         self.support = support
+        self.skipsSetup = skipsSetup
         self.captureShortcut = captureShortcut
         self.openCapture = openCapture
     }
 
     func showIfAutomatic() {
-        guard !settings.firstLaunchSetupDeferred, window == nil else { return }
+        guard !skipsSetup, !settings.firstLaunchSetupDeferred, window == nil else { return }
         show()
     }
 
     /// Let capture proceed after access is granted, even if the optional steps are deferred.
     func interceptCapture() -> Bool {
-        guard settings.firstLaunchStep != .finished else { return false }
+        guard !skipsSetup, settings.firstLaunchStep != .finished else { return false }
         if support.authorization(for: .screenRecording) != .allowed {
             show()
             return true

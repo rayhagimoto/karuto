@@ -5,6 +5,26 @@ import Testing
 
 @MainActor
 struct SetupSettingsTests {
+    @Test func skippingSetupLeavesOnboardingProgressIntact() throws {
+        _ = NSApplication.shared
+        let suite = "KarutoTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let support = SetupSupportProbe()
+        support.screen = .notEnabled
+        let setup = FirstLaunchSetup(settings: settings, support: support, skipsSetup: true,
+                                     captureShortcut: { nil }, openCapture: {})
+        let windows = Set(NSApp.windows.map(ObjectIdentifier.init))
+
+        setup.showIfAutomatic()
+        #expect(!setup.interceptCapture())
+        #expect(Set(NSApp.windows.map(ObjectIdentifier.init)) == windows)
+        #expect(settings.firstLaunchStep == .screenRecording)
+        #expect(!settings.firstLaunchSetupDeferred)
+        #expect(support.screenRequests == 0)
+    }
+
     @Test func onboardingRequestsOnlyTheCurrentPermissionAndResumesAfterReopen() throws {
         _ = NSApplication.shared
         let suite = "KarutoTests." + UUID().uuidString
