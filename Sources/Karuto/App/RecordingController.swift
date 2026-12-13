@@ -17,7 +17,7 @@ final class RecordingController {
     private let outline = CaptureOutline(color: .systemRed, width: 2.5)
     private var task: Task<Void, Never>?
     private var updates: Task<Void, Never>?
-    private var audioUpdate: Task<Void, Never>?
+    private var recordingUpdate: Task<Void, Never>?
     private var directory: URL?
 
     init(store: CaptureStore, capturableOwnWindowIDs: @escaping () -> Set<UInt32>) {
@@ -29,7 +29,7 @@ final class RecordingController {
         }
         controls.onStop = { [weak self] in self?.stop() }
         controls.onCancel = { [weak self] in self?.stop() }
-        controls.onAudioToggle = { [weak self] source, enabled in self?.setAudio(source, enabled: enabled) }
+        controls.onRecordingToggle = { [weak self] toggle, enabled in self?.setToggle(toggle, enabled: enabled) }
     }
 
     func start(target: CaptureTarget, options: RecordingOptions, delaySeconds: Int) {
@@ -51,7 +51,7 @@ final class RecordingController {
                 controls.show(title: "Preparing recording", message: "Starting local capture…", stopTitle: "")
                 try await engine.startRecording(target: target, options: options, to: directory.appendingPathComponent("Recording.mp4"))
                 phase = .recording
-                controls.show(title: "Recording", message: "00:00", stopTitle: "Stop", allowsCancel: false, recordingAudio: options)
+                controls.show(title: "Recording", message: "00:00", stopTitle: "Stop", allowsCancel: false, recordingOptions: options)
                 follow(target)
             } catch {
                 await discardRecording()
@@ -73,8 +73,8 @@ final class RecordingController {
     }
 
     private func endRecording(failure: Error? = nil) {
-        audioUpdate?.cancel()
-        audioUpdate = nil
+        recordingUpdate?.cancel()
+        recordingUpdate = nil
         updates?.cancel()
         updates = nil
         outline.dismiss()
@@ -96,21 +96,21 @@ final class RecordingController {
         }
     }
 
-    private func setAudio(_ source: RecordingAudioSource, enabled: Bool) {
-        guard isRecording, audioUpdate == nil else { return }
-        controls.setAudioUpdating(true)
-        audioUpdate = Task { [weak self] in
+    private func setToggle(_ toggle: RecordingToggle, enabled: Bool) {
+        guard isRecording, recordingUpdate == nil else { return }
+        controls.setRecordingUpdating(true)
+        recordingUpdate = Task { [weak self] in
             guard let self else { return }
             defer {
                 if !Task.isCancelled {
-                    audioUpdate = nil
-                    controls.setAudioUpdating(false)
+                    recordingUpdate = nil
+                    controls.setRecordingUpdating(false)
                 }
             }
             do {
-                try await engine.setRecordingAudio(source, enabled: enabled)
+                try await engine.setRecordingToggle(toggle, enabled: enabled)
                 try Task.checkCancellation()
-                controls.setAudioEnabled(enabled, for: source)
+                controls.setRecordingEnabled(enabled, for: toggle)
             } catch is CancellationError {
                 return
             } catch {

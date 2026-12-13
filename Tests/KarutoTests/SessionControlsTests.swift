@@ -4,19 +4,19 @@ import Testing
 
 @MainActor
 struct SessionControlsTests {
-    @Test func recordingAudioButtonsToggleIndependentlyWithoutReplacingThePanel() throws {
+    @Test func recordingControlsToggleIndependentlyWithoutReplacingThePanel() throws {
         _ = NSApplication.shared
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         let controller = SessionControlsController()
         var options = RecordingOptions(systemAudio: true)
-        controller.onAudioToggle = { source, enabled in
-            options[keyPath: source.option] = enabled
-            controller.setAudioEnabled(enabled, for: source)
+        controller.onRecordingToggle = { toggle, enabled in
+            options[keyPath: toggle.option] = enabled
+            controller.setRecordingEnabled(enabled, for: toggle)
         }
         controller.show(title: "Recording", message: "00:00", stopTitle: "Stop",
-                        allowsCancel: false, recordingAudio: options)
+                        allowsCancel: false, recordingOptions: options)
         defer {
-            controller.onAudioToggle = nil
+            controller.onRecordingToggle = nil
             controller.dismiss()
         }
         let window = try #require(NSApp.windows.first { !existing.contains(ObjectIdentifier($0)) })
@@ -26,12 +26,15 @@ struct SessionControlsTests {
         let buttons = descendants(of: content).compactMap { $0 as? NSButton }
         let mic = try #require(buttons.first { $0.accessibilityLabel() == "Record microphone" })
         let system = try #require(buttons.first { $0.accessibilityLabel() == "Record system audio" })
+        let pointer = try #require(buttons.first { $0.accessibilityLabel() == "Show pointer" })
         let stop = try #require(buttons.first { $0.title == "Stop" })
-        for button in [mic, system, stop] {
+        for button in [mic, system, pointer, stop] {
             #expect(content.bounds.contains(button.convert(button.bounds, to: content)))
         }
         #expect(mic.toolTip == "Unmute microphone")
         #expect(system.toolTip == "Mute system audio")
+        #expect(pointer.toolTip == "Hide pointer")
+        #expect(pointer.image != nil)
 
         mic.performClick(nil)
         #expect(options.microphone && options.systemAudio)
@@ -41,12 +44,19 @@ struct SessionControlsTests {
         #expect(options.microphone && !options.systemAudio)
         #expect(system.toolTip == "Unmute system audio")
         #expect(system.accessibilityValue() as? Int == 0)
+        pointer.performClick(nil)
+        #expect(options.microphone && !options.systemAudio && !options.showsCursor)
+        #expect(pointer.toolTip == "Show pointer")
+        #expect(pointer.image != nil)
+        #expect(pointer.accessibilityValue() as? Int == 0)
+        pointer.performClick(nil)
+        #expect(options.showsCursor)
         #expect(window.contentView === content)
 
-        controller.setAudioUpdating(true)
-        #expect(!mic.isEnabled && !system.isEnabled && stop.isEnabled)
-        controller.setAudioUpdating(false)
-        #expect(mic.isEnabled && system.isEnabled)
+        controller.setRecordingUpdating(true)
+        #expect(!mic.isEnabled && !system.isEnabled && !pointer.isEnabled && stop.isEnabled)
+        controller.setRecordingUpdating(false)
+        #expect(mic.isEnabled && system.isEnabled && pointer.isEnabled)
     }
 
     @Test func automaticCaptureOffersManualFallbackAlongsideFinishAndCancel() throws {

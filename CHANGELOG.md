@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.3.0 Alpha 1 · 2026-12-12
+
+### Recording
+
+- Record at native resolution with Low (4 Mbps), Default (8 Mbps), and High (20 Mbps) video bitrate presets. Both Settings and recording setup show the target bitrate for each preset.
+- Show or hide the pointer while recording. Microphone capture uses the Mac’s default input.
+- CLI recordings use native resolution and accept a target video bitrate such as `--bitrate 8M`.
+
+### Capture and setup
+
+- Walk through screen access, optional permissions, and shortcuts on first launch. Resume the guide in Settings → Setup.
+- Keep the source window’s hover state during capture with a single Karuto crosshair.
+- Click outside an edited text box to switch to move mode. Click away again or press Escape to deselect it. Double-click to add another text box while one is selected.
+- Light appearance uses a warm cream color.
+
 ## 0.2.0 Alpha 1 · 2026-12-03
 
 ### Recording

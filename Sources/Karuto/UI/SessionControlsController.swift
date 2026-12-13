@@ -6,14 +6,14 @@ final class SessionControlsController {
     var onCancel: (() -> Void)?
     var onManual: (() -> Void)?
     var onReselect: (() -> Void)?
-    var onAudioToggle: ((RecordingAudioSource, Bool) -> Void)?
+    var onRecordingToggle: ((RecordingToggle, Bool) -> Void)?
     var topInset: CGFloat = 18
     private var panel: CapturePanel?
     private var titleLabel: NSTextField?
     private var messageLabel: NSTextField?
-    private var audioButtons: [RecordingAudioSource: CaptureActionButton] = [:]
+    private var recordingButtons: [RecordingToggle: CaptureActionButton] = [:]
 
-    func show(title: String, message: String, stopTitle: String, allowsCancel: Bool = true, allowsManual: Bool = false, allowsReselect: Bool = false, recordingAudio: RecordingOptions? = nil) {
+    func show(title: String, message: String, stopTitle: String, allowsCancel: Bool = true, allowsManual: Bool = false, allowsReselect: Bool = false, recordingOptions: RecordingOptions? = nil) {
         let expanded = allowsManual || allowsReselect
         dismiss()
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
@@ -67,15 +67,15 @@ final class SessionControlsController {
             manual.setAccessibilityLabel("Switch to manual scrolling")
             actions.addArrangedSubview(manual)
         }
-        if let recordingAudio {
-            for source in RecordingAudioSource.allCases {
+        if let recordingOptions {
+            for toggle in RecordingToggle.allCases {
                 let button = CaptureActionButton(title: "") { [weak self] in
-                    guard let self, let button = audioButtons[source] else { return }
-                    onAudioToggle?(source, !button.isToolActive)
+                    guard let self, let button = recordingButtons[toggle] else { return }
+                    onRecordingToggle?(toggle, !button.isToolActive)
                 }
                 button.setAccessibilityRole(.checkBox)
-                audioButtons[source] = button
-                setAudioEnabled(recordingAudio[keyPath: source.option], for: source)
+                recordingButtons[toggle] = button
+                setRecordingEnabled(recordingOptions[keyPath: toggle.option], for: toggle)
                 actions.addArrangedSubview(button)
             }
         }
@@ -100,27 +100,32 @@ final class SessionControlsController {
         titleLabel?.toolTip = title
     }
 
-    func setAudioEnabled(_ enabled: Bool, for source: RecordingAudioSource) {
-        guard let button = audioButtons[source] else { return }
-        let name: String
-        let symbol: String
-        switch source {
+    func setRecordingEnabled(_ enabled: Bool, for toggle: RecordingToggle) {
+        guard let button = recordingButtons[toggle] else { return }
+        let (label, symbol, help): (String, String, String)
+        switch toggle {
         case .microphone:
-            name = "microphone"
+            label = "Record microphone"
             symbol = enabled ? "mic.fill" : "mic.slash.fill"
+            help = enabled ? "Mute microphone" : "Unmute microphone"
         case .systemAudio:
-            name = "system audio"
+            label = "Record system audio"
             symbol = enabled ? "speaker.wave.2.fill" : "speaker.slash.fill"
+            help = enabled ? "Mute system audio" : "Unmute system audio"
+        case .pointer:
+            label = "Show pointer"
+            symbol = enabled ? "cursorarrow" : "cursorarrow.slash"
+            help = enabled ? "Hide pointer" : "Show pointer"
         }
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        button.setAccessibilityLabel("Record \(name)")
-        button.toolTip = enabled ? "Mute \(name)" : "Unmute \(name)"
+        button.setAccessibilityLabel(label)
+        button.toolTip = help
         button.isToolActive = enabled
         button.needsDisplay = true
     }
 
-    func setAudioUpdating(_ updating: Bool) {
-        for button in audioButtons.values { button.isEnabled = !updating }
+    func setRecordingUpdating(_ updating: Bool) {
+        for button in recordingButtons.values { button.isEnabled = !updating }
     }
 
     func dismiss() {
@@ -128,6 +133,6 @@ final class SessionControlsController {
         panel = nil
         titleLabel = nil
         messageLabel = nil
-        audioButtons.removeAll()
+        recordingButtons.removeAll()
     }
 }

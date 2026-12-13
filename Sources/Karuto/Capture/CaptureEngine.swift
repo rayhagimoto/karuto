@@ -142,8 +142,7 @@ final class CaptureEngine {
             guard session?.id == active.id, !active.stopping else { throw CancellationError() }
             guard resolved.excludesCaptureControls else { throw CaptureError.exclusionUnavailable }
             let size = try CaptureGeometry.recordingSize(width: resolved.configuration.width,
-                                                        height: resolved.configuration.height,
-                                                        resolution: options.resolution)
+                                                        height: resolved.configuration.height)
             let config = resolved.configuration
             config.width = size.width
             config.height = size.height
@@ -161,33 +160,20 @@ final class CaptureEngine {
             config.capturesAudio = options.systemAudio
             config.excludesCurrentProcessAudio = true
             config.captureMicrophone = options.microphone
-            config.microphoneCaptureDeviceID = options.microphoneID
             config.captureDynamicRange = .SDR
             let delegate = makeDelegate(for: active)
             let stream = SCStream(filter: resolved.filter, configuration: config, delegate: delegate)
             active.stream = stream
             active.delegate = delegate
             active.result = RecordingResult(url: url, duration: 0, width: size.width, height: size.height)
-            if headless {
-                let outputConfig = SCRecordingOutputConfiguration()
-                outputConfig.outputURL = url
-                outputConfig.videoCodecType = .h264
-                outputConfig.outputFileType = .mp4
-                if #available(macOS 27.0, *) { outputConfig.mixesAudioWithMicrophone = true }
-                let output = SCRecordingOutput(configuration: outputConfig, delegate: delegate)
-                active.output = output
-                try stream.addRecordingOutput(output)
-            } else {
-                let writer = try RecordingWriter(url: url, width: size.width, height: size.height,
-                                                 frameRate: options.frameRate.rawValue,
-                                                 onStart: { delegate.event(.started) },
-                                                 onError: { delegate.event(.failed($0)) })
-                active.writer = writer
-                active.recordingConfiguration = config
-                try stream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writer.queue)
-                try stream.addStreamOutput(writer, type: .audio, sampleHandlerQueue: writer.queue)
-                try stream.addStreamOutput(writer, type: .microphone, sampleHandlerQueue: writer.queue)
-            }
+            let writer = try RecordingWriter(url: url, width: size.width, height: size.height, options: options,
+                                             onStart: { delegate.event(.started) },
+                                             onError: { delegate.event(.failed($0)) })
+            active.writer = writer
+            active.recordingConfiguration = config
+            try stream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writer.queue)
+            try stream.addStreamOutput(writer, type: .audio, sampleHandlerQueue: writer.queue)
+            try stream.addStreamOutput(writer, type: .microphone, sampleHandlerQueue: writer.queue)
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     active.startContinuation = continuation
@@ -213,19 +199,23 @@ final class CaptureEngine {
         }
     }
 
-    func setRecordingAudio(_ source: RecordingAudioSource, enabled: Bool) async throws {
+    func setRecordingToggle(_ toggle: RecordingToggle, enabled: Bool) async throws {
         guard let active = session, let stream = active.stream, let config = active.recordingConfiguration,
-              active.started, !active.stopping, active.audioUpdate == nil else { throw CaptureError.notRecording }
+              active.started, !active.stopping, active.recordingUpdate == nil else { throw CaptureError.notRecording }
         try Task.checkCancellation()
-        if source == .microphone && enabled { try await requestMicrophone() }
+        if toggle == .microphone && enabled { try await requestMicrophone() }
         try Task.checkCancellation()
-        guard session === active, !active.stopping, active.audioUpdate == nil else { throw CancellationError() }
-        let keyPath = source == .microphone ? \SCStreamConfiguration.captureMicrophone : \SCStreamConfiguration.capturesAudio
+        guard session === active, !active.stopping, active.recordingUpdate == nil else { throw CancellationError() }
+        let keyPath: ReferenceWritableKeyPath<SCStreamConfiguration, Bool> = switch toggle {
+        case .microphone: \.captureMicrophone
+        case .systemAudio: \.capturesAudio
+        case .pointer: \.showsCursor
+        }
         let previous = config[keyPath: keyPath]
         config[keyPath: keyPath] = enabled
         let update = Task { @MainActor in try await stream.updateConfiguration(config) }
-        active.audioUpdate = update
-        defer { active.audioUpdate = nil }
+        active.recordingUpdate = update
+        defer { active.recordingUpdate = nil }
         do { try await update.value }
         catch {
             config[keyPath: keyPath] = previous
@@ -234,31 +224,21 @@ final class CaptureEngine {
     }
 
     func stopRecording() async throws -> RecordingResult {
-        guard let active = session, active.kind == .recording, let stream = active.stream,
+        guard let active = session, let stream = active.stream, let writer = active.writer, let result = active.result,
               active.started, !active.stopping else { throw CaptureError.notRecording }
         active.stopping = true
-        if let writer = active.writer, let result = active.result {
-            do {
-                _ = await active.audioUpdate?.result
-                guard session === active else { throw CaptureError.stoppedUnexpectedly }
-                let end = CMClockGetTime(stream.synchronizationClock ?? CMClockGetHostTimeClock())
-                try await stream.stopCapture()
-                let duration = try await writer.finish(at: end)
-                guard session === active else { throw CaptureError.stoppedUnexpectedly }
-                session = nil
-                return RecordingResult(url: result.url, duration: duration, width: result.width, height: result.height)
-            } catch {
-                if session === active { fail(active.id, error: error, notify: false) }
-                throw error
-            }
-        }
-        return try await withCheckedThrowingContinuation { continuation in
-            active.finishContinuation = continuation
-            active.timeout = timeout(for: active.id)
-            Task { @MainActor [weak self] in
-                do { try await stream.stopCapture() }
-                catch { self?.fail(active.id, error: error) }
-            }
+        do {
+            _ = await active.recordingUpdate?.result
+            guard session === active else { throw CaptureError.stoppedUnexpectedly }
+            let end = CMClockGetTime(stream.synchronizationClock ?? CMClockGetHostTimeClock())
+            try await stream.stopCapture()
+            let duration = try await writer.finish(at: end)
+            guard session === active else { throw CaptureError.stoppedUnexpectedly }
+            session = nil
+            return RecordingResult(url: result.url, duration: duration, width: result.width, height: result.height)
+        } catch {
+            if session === active { fail(active.id, error: error, notify: false) }
+            throw error
         }
     }
 
@@ -450,23 +430,6 @@ final class CaptureEngine {
             let continuation = active.startContinuation
             active.startContinuation = nil
             continuation?.resume()
-        case .finished:
-            guard let result = active.result else { return }
-            guard active.stopping, active.finishContinuation != nil else {
-                fail(id, error: CaptureError.stoppedUnexpectedly)
-                return
-            }
-            active.timeout?.cancel()
-            let duration = active.output?.recordedDuration.seconds ?? 0
-            let finalized = RecordingResult(url: result.url, duration: duration.isFinite ? duration : 0,
-                                            width: result.width, height: result.height)
-            let finishing = active.finishContinuation
-            active.finishContinuation = nil
-            active.startContinuation?.resume(throwing: CaptureError.stoppedUnexpectedly)
-            active.startContinuation = nil
-            session = nil
-            if let finishing { finishing.resume(returning: finalized) }
-            else { onFailure?(CaptureError.stoppedUnexpectedly) }
         case .failed(let error): fail(id, error: error)
         }
     }
@@ -474,11 +437,9 @@ final class CaptureEngine {
     private func fail(_ id: UUID, error: Error, notify: Bool = true) {
         guard let active = session, active.id == id else { return }
         active.timeout?.cancel()
-        let wasAwaiting = active.startContinuation != nil || active.finishContinuation != nil
+        let wasAwaiting = active.startContinuation != nil
         active.startContinuation?.resume(throwing: error)
         active.startContinuation = nil
-        active.finishContinuation?.resume(throwing: error)
-        active.finishContinuation = nil
         active.frames?.disable()
         session = nil
         active.startupTask?.cancel()
@@ -487,7 +448,7 @@ final class CaptureEngine {
             // permitting another operation, and before the coordinator removes session files.
             await active.startupTask?.value
             _ = await active.frameStartupTask?.result
-            _ = await active.audioUpdate?.result
+            _ = await active.recordingUpdate?.result
             if let stream = active.stream { try? await stream.stopCapture() }
             await active.writer?.cancel()
             await active.frames?.drain()
@@ -531,16 +492,14 @@ private final class CaptureSession {
     let kind: Kind
     var stream: SCStream?
     var delegate: CaptureDelegate?
-    var output: SCRecordingOutput?
     var writer: RecordingWriter?
     var recordingConfiguration: SCStreamConfiguration?
-    var audioUpdate: Task<Void, Error>?
+    var recordingUpdate: Task<Void, Error>?
     var frames: FrameReceiver?
     var result: RecordingResult?
     var started = false
     var stopping = false
     var startContinuation: CheckedContinuation<Void, Error>?
-    var finishContinuation: CheckedContinuation<RecordingResult, Error>?
     var timeout: Task<Void, Never>?
     var startupTask: Task<Void, Never>?
     var frameStopTask: Task<Void, Never>?
@@ -549,16 +508,13 @@ private final class CaptureSession {
 }
 
 private enum CaptureEvent: @unchecked Sendable {
-    case started, finished, failed(Error)
+    case started, failed(Error)
 }
 
-private final class CaptureDelegate: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @unchecked Sendable {
+private final class CaptureDelegate: NSObject, SCStreamDelegate, @unchecked Sendable {
     let event: @Sendable (CaptureEvent) -> Void
     init(event: @escaping @Sendable (CaptureEvent) -> Void) { self.event = event }
     func stream(_ stream: SCStream, didStopWithError error: Error) { event(.failed(error)) }
-    func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) { event(.started) }
-    func recordingOutputDidFinishRecording(_ recordingOutput: SCRecordingOutput) { event(.finished) }
-    func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: Error) { event(.failed(error)) }
 }
 
 final class FrameReceiver: NSObject, SCStreamOutput, @unchecked Sendable {

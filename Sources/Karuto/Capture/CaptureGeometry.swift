@@ -28,13 +28,11 @@ enum CaptureGeometry {
         return (Int(width), Int(height))
     }
 
-    /// H.264 needs even output dimensions; fitting never enlarges source content.
-    static func recordingSize(width: Int, height: Int, resolution: RecordingResolution) throws -> (width: Int, height: Int) {
+    /// H.264 needs even output dimensions.
+    static func recordingSize(width: Int, height: Int) throws -> (width: Int, height: Int) {
         guard width >= 2, height >= 2 else { throw CaptureError.invalidArea }
-        let ratio: Double = resolution == .hd1080
-            ? min(1, min(1920 / Double(width), 1080 / Double(height))) : 1
-        let outputWidth = max(2, Int(Double(width) * ratio) / 2 * 2)
-        let outputHeight = max(2, Int(Double(height) * ratio) / 2 * 2)
+        let outputWidth = width / 2 * 2
+        let outputHeight = height / 2 * 2
         // A conservative alpha limit for the H.264 direct-to-file path.
         guard outputWidth <= 4096, outputHeight <= 4096 else { throw CaptureError.recordingTooLarge }
         return (outputWidth, outputHeight)
@@ -54,7 +52,7 @@ enum CaptureError: LocalizedError {
         case .invalidArea: "Choose a nonempty area entirely within one display."
         case .busy: "A capture is already in progress. Finish it before starting another."
         case .notRecording: "There is no active recording to stop."
-        case .recordingTooLarge: "This recording is too large for the alpha's H.264 output. Choose 1080p or a smaller area."
+        case .recordingTooLarge: "This recording is too large for H.264 output. Choose a smaller area."
         case .appshotTooLarge: "Choose a smaller appshot region: at most 4096 pixels wide, 8192 pixels tall and 8 million pixels total."
         case .recordingTimedOut: "Recording did not start or finish in time. Please try again."
         case .stoppedUnexpectedly: "Capture stopped unexpectedly. The target may have closed or screen access may have changed."

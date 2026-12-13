@@ -62,30 +62,40 @@ struct ScreenshotOptions: Sendable {
     var showsCursor = false
 }
 
-enum RecordingResolution: String, CaseIterable, Sendable {
-    case hd1080, native
-}
-
 enum RecordingFrameRate: Int, CaseIterable, Sendable {
     case fps30 = 30, fps60 = 60, fps120 = 120
+}
+
+enum RecordingQuality: Int, CaseIterable, Sendable {
+    case low = 4_000_000, standard = 8_000_000, high = 20_000_000
+
+    var title: String {
+        switch self {
+        case .low: "Low"
+        case .standard: "Default"
+        case .high: "High"
+        }
+    }
+
+    var bitrateLabel: String { "\(rawValue / 1_000_000) Mbps" }
 }
 
 struct RecordingOptions: Sendable {
     var systemAudio = false
     var microphone = false
-    var microphoneID: String? = nil
     var showsCursor = true
-    var resolution: RecordingResolution = .hd1080
     var frameRate: RecordingFrameRate = .fps30
+    var videoBitrate = RecordingQuality.standard.rawValue
 }
 
-enum RecordingAudioSource: CaseIterable, Sendable {
-    case microphone, systemAudio
+enum RecordingToggle: CaseIterable, Sendable {
+    case microphone, systemAudio, pointer
 
     var option: WritableKeyPath<RecordingOptions, Bool> {
         switch self {
         case .microphone: \.microphone
         case .systemAudio: \.systemAudio
+        case .pointer: \.showsCursor
         }
     }
 }

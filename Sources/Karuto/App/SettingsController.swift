@@ -1,5 +1,4 @@
 import AppKit
-import AVFoundation
 import ServiceManagement
 
 @MainActor
@@ -248,7 +247,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
                 self.settings.recording = options.options
             }
             addCard(options, to: column)
-            column.addArrangedSubview(captureLabel("MP4 · H.264", size: 12))
+            column.addArrangedSubview(captureLabel("H.264 MP4", size: 10))
         }
     }
 
@@ -311,19 +310,16 @@ final class SettingsController: NSObject, NSWindowDelegate {
         let form = RecordingOptionsForm(options: settings.recording)
         addCard(form, to: column)
 
-        let format = NSStackView(views: [
-            captureLabel("MP4 · H.264"),
-            captureLabel(delaySeconds == 0 ? "No countdown" : "\(delaySeconds)-second countdown")
-        ])
-        format.orientation = .vertical
-        format.alignment = .leading
-        format.spacing = 2
+        let format = captureLabel("H.264 MP4", size: 10)
         let cancel = CaptureActionButton(title: "Cancel") { NSApp.stopModal(withCode: .cancel) }
         let start = CaptureActionButton(title: "Start Recording") { NSApp.stopModal(withCode: .OK) }
         start.emphasized = true
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let footer = NSStackView(views: [format, spacer, cancel, start])
+        if delaySeconds > 0 {
+            footer.insertArrangedSubview(captureLabel("\(delaySeconds)-second countdown", size: 10), at: 2)
+        }
         footer.orientation = .horizontal
         footer.alignment = .centerY
         footer.spacing = 8
@@ -609,13 +605,10 @@ private final class RecordingOptionsForm: NSStackView {
     private let microphone = RecordingAudioButton()
     private let microphoneStatus = captureLabel("", size: 10)
     private let cursor = settingsCheckbox(title: "Show pointer", target: nil, action: nil)
-    private let devices: [AVCaptureDevice]
-    private let deviceMenu = settingsPopUpButton()
-    private let resolution = settingsPopUpButton()
+    private var qualityButtons: [NSButton] = []
     private let frameRate = settingsPopUpButton()
 
     init(options: RecordingOptions) {
-        devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -628,16 +621,6 @@ private final class RecordingOptionsForm: NSStackView {
             control.action = #selector(changed)
             control.setAccessibilityLabel(title)
         }
-        deviceMenu.addItem(withTitle: "System default")
-        devices.forEach { deviceMenu.addItem(withTitle: $0.localizedName) }
-        if let id = options.microphoneID, let index = devices.firstIndex(where: { $0.uniqueID == id }) { deviceMenu.selectItem(at: index + 1) }
-        deviceMenu.target = self; deviceMenu.action = #selector(changed)
-        deviceMenu.setAccessibilityLabel("Microphone input")
-        deviceMenu.widthAnchor.constraint(equalToConstant: 150).isActive = true
-        resolution.addItems(withTitles: ["1080p", "Native"])
-        resolution.selectItem(at: options.resolution == .native ? 1 : 0)
-        resolution.target = self; resolution.action = #selector(changed)
-        resolution.setAccessibilityLabel("Video resolution")
         for rate in RecordingFrameRate.allCases {
             frameRate.addItem(withTitle: "\(rate.rawValue) fps")
             frameRate.lastItem?.tag = rate.rawValue
@@ -649,21 +632,33 @@ private final class RecordingOptionsForm: NSStackView {
         let audio = SettingsCard()
         audio.showsDividers = false
         audio.addRow(audioRow("System audio", toggle: systemAudio, detail: captureLabel("Sound from apps on your Mac")))
-        audio.addRow(audioRow("Microphone", toggle: microphone, detail: microphoneStatus, input: deviceMenu))
-        let resolutionLabel = captureLabel("Resolution", size: 13, color: .labelColor)
+        audio.addRow(audioRow("Microphone", toggle: microphone, detail: microphoneStatus))
+        let qualityRow = NSStackView(views: [captureLabel("Quality", size: 13, color: .labelColor)])
+        qualityRow.orientation = .horizontal
+        qualityRow.alignment = .top
+        qualityRow.spacing = 16
+        qualityRow.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
+        for preset in RecordingQuality.allCases {
+            let button = NSButton(radioButtonWithTitle: preset.title, target: self, action: #selector(selectQuality(_:)))
+            button.font = .systemFont(ofSize: 12)
+            button.tag = preset.rawValue
+            button.state = options.videoBitrate == preset.rawValue ? .on : .off
+            button.setAccessibilityHelp("\(preset.bitrateLabel) target video bitrate")
+            qualityButtons.append(button)
+
+            let column = NSStackView(views: [button, captureLabel(preset.bitrateLabel, size: 10)])
+            column.orientation = .vertical
+            column.alignment = .leading
+            column.spacing = 3
+            qualityRow.addArrangedSubview(column)
+        }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let video = NSStackView(views: [resolutionLabel, resolution, spacer, cursor])
-        video.orientation = .horizontal
-        video.alignment = .centerY
-        video.spacing = 8
-        video.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
-        let rateRow = NSStackView(views: [captureLabel("Frame rate", size: 13, color: .labelColor), frameRate])
+        let rateRow = NSStackView(views: [captureLabel("Frame rate", size: 13, color: .labelColor), frameRate, spacer, cursor])
         rateRow.alignment = .centerY
-        rateRow.spacing = video.spacing
-        rateRow.edgeInsets = video.edgeInsets
-        rateRow.addArrangedSubview(NSView())
-        for group in [audio as NSView, video, rateRow] {
+        rateRow.spacing = 8
+        rateRow.edgeInsets = qualityRow.edgeInsets
+        for group in [audio as NSView, qualityRow, rateRow] {
             addArrangedSubview(group)
             group.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
@@ -671,7 +666,7 @@ private final class RecordingOptionsForm: NSStackView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    private func audioRow(_ title: String, toggle: NSButton, detail: NSTextField, input: NSPopUpButton? = nil) -> NSView {
+    private func audioRow(_ title: String, toggle: NSButton, detail: NSTextField) -> NSView {
         toggle.setButtonType(.pushOnPushOff)
         toggle.isBordered = false
         toggle.focusRingType = .exterior
@@ -693,12 +688,6 @@ private final class RecordingOptionsForm: NSStackView {
         row.spacing = 12
         row.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
         labels.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        if let input {
-            let spacer = NSView()
-            spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            row.addArrangedSubview(spacer)
-            row.addArrangedSubview(input)
-        }
         return row
     }
 
@@ -718,9 +707,7 @@ private final class RecordingOptionsForm: NSStackView {
             }
             toggle.toolTip = enabled ? "Turn off \(title.lowercased()) recording" : "Turn on \(title.lowercased()) recording"
         }
-        let microphoneEnabled = microphone.state == .on
-        microphoneStatus.stringValue = microphoneEnabled ? "Microphone recording is enabled" : "Microphone recording is disabled"
-        deviceMenu.isEnabled = microphoneEnabled
+        microphoneStatus.stringValue = microphone.state == .on ? "Uses your Mac’s default microphone" : "Microphone recording is disabled"
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -733,13 +720,17 @@ private final class RecordingOptionsForm: NSStackView {
         onChange?()
     }
 
+    @objc private func selectQuality(_ sender: NSButton) {
+        for button in qualityButtons { button.state = button === sender ? .on : .off }
+        onChange?()
+    }
+
     var options: RecordingOptions {
-        let index = deviceMenu.indexOfSelectedItem - 1
+        let bitrate = qualityButtons.first { $0.state == .on }?.tag ?? RecordingQuality.standard.rawValue
         return RecordingOptions(systemAudio: systemAudio.state == .on, microphone: microphone.state == .on,
-                                microphoneID: devices.indices.contains(index) ? devices[index].uniqueID : nil,
                                 showsCursor: cursor.state == .on,
-                                resolution: resolution.indexOfSelectedItem == 1 ? .native : .hd1080,
-                                frameRate: RecordingFrameRate(rawValue: frameRate.selectedTag()) ?? .fps30)
+                                frameRate: RecordingFrameRate(rawValue: frameRate.selectedTag()) ?? .fps30,
+                                videoBitrate: bitrate)
     }
 }
 

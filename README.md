@@ -61,11 +61,13 @@ Choose the **Scrolling** icon (a document with a down arrow), select a pane in a
 
 ### Record the screen
 
-Record an area, window, or display to H.264 MP4. Pick **30, 60, or 120 fps** in Recording settings or before you start. The default is 30 fps. Choose 1080p or native resolution, then select the pointer, system audio, and microphone independently. Completed recordings go to the Save folder.
+Record an area, window, or display at native resolution to H.264 MP4. Choose **30, 60, or 120 fps** and a target video bitrate of **Low (4 Mbps)**, **Default (8 Mbps)**, or **High (20 Mbps)**. At 8 Mbps, a minute of video is roughly 60 MB before audio. Choose the pointer, system audio, and your Mac’s default microphone independently. Completed recordings go to the Save folder.
 
-The red outline marks what Karuto is recording and follows the selected window when it moves or resizes. Click the microphone or speaker button in the recording overlay to mute or unmute that source. You can open the capture toolbar to take a screenshot during a recording.
+For targets over 4096 pixels on either side, select a smaller area.
 
-<img src="assets/screenshots/recording-setup.png" width="480" alt="Karuto’s Screen Recording setup with independent system audio, microphone, and pointer controls">
+The red outline marks what Karuto is recording and follows the selected window when it moves or resizes. Use the recording controls to toggle the pointer, microphone, and system audio while recording. You can open the capture toolbar to take a screenshot during a recording.
+
+<img src="assets/screenshots/recording-setup.png" width="480" alt="Karuto’s Screen Recording setup with Low, Default, and High bitrate presets, 30 fps, and independent audio and pointer controls">
 
 [![Karuto recording the lookbook, with a red recording outline and the stop control visible](assets/screenshots/recording-capture.png)](assets/screenshots/recording-demo.mp4)
 

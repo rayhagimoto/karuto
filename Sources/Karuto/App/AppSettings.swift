@@ -126,18 +126,17 @@ final class AppSettings {
         get {
             RecordingOptions(systemAudio: defaults.bool(forKey: "systemAudio"),
                              microphone: defaults.bool(forKey: "microphone"),
-                             microphoneID: defaults.string(forKey: "microphoneID"),
                              showsCursor: defaults.object(forKey: "showsCursor") as? Bool ?? true,
-                             resolution: RecordingResolution(rawValue: defaults.string(forKey: "resolution") ?? "") ?? .hd1080,
-                             frameRate: RecordingFrameRate(rawValue: defaults.integer(forKey: "recordingFrameRate")) ?? .fps30)
+                             frameRate: RecordingFrameRate(rawValue: defaults.integer(forKey: "recordingFrameRate")) ?? .fps30,
+                             videoBitrate: RecordingQuality(rawValue: defaults.integer(forKey: "recordingBitrate"))?.rawValue
+                                 ?? RecordingQuality.standard.rawValue)
         }
         set {
             defaults.set(newValue.systemAudio, forKey: "systemAudio")
             defaults.set(newValue.microphone, forKey: "microphone")
-            defaults.set(newValue.microphoneID, forKey: "microphoneID")
             defaults.set(newValue.showsCursor, forKey: "showsCursor")
-            defaults.set(newValue.resolution.rawValue, forKey: "resolution")
             defaults.set(newValue.frameRate.rawValue, forKey: "recordingFrameRate")
+            defaults.set(newValue.videoBitrate, forKey: "recordingBitrate")
         }
     }
     var keymap: KeymapConfiguration {

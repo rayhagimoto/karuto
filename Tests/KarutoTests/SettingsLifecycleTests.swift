@@ -4,13 +4,14 @@ import Testing
 
 @MainActor
 struct SettingsLifecycleTests {
-    @Test func recordingFrameRateAndAudioControlsPersistIndependently() throws {
+    @Test func recordingQualityFrameRateAndAudioPersistIndependently() throws {
         _ = NSApplication.shared
         let suite = "KarutoTests." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
         #expect(settings.recording.frameRate == .fps30)
+        #expect(settings.recording.videoBitrate == 8_000_000)
         settings.recording = RecordingOptions(systemAudio: true)
         let controller = SettingsController(settings: settings)
         controller.show()
@@ -26,40 +27,44 @@ struct SettingsLifecycleTests {
         let rates = try #require(views.compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "Frame rate" })
         #expect(rates.itemTitles == ["30 fps", "60 fps", "120 fps"])
         #expect(rates.selectedTag() == 30)
+        let buttons = views.compactMap { $0 as? NSButton }
+        let low = try #require(buttons.first { $0.title == "Low" })
+        let standard = try #require(buttons.first { $0.title == "Default" })
+        let high = try #require(buttons.first { $0.title == "High" })
+        let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
+        for bitrate in ["4 Mbps", "8 Mbps", "20 Mbps"] { #expect(labels.contains(bitrate)) }
+        #expect(low.state == .off && standard.state == .on && high.state == .off)
+        high.performClick(nil)
+        #expect(low.state == .off && standard.state == .off && high.state == .on)
+        #expect(AppSettings(defaults: defaults).recording.videoBitrate == 20_000_000)
         for rate in [RecordingFrameRate.fps60, .fps120] {
             rates.selectItem(withTag: rate.rawValue)
             _ = rates.sendAction(rates.action, to: rates.target)
             #expect(AppSettings(defaults: defaults).recording.frameRate == rate)
         }
-        let buttons = views.compactMap { $0 as? NSButton }
         let system = try #require(buttons.first { $0.accessibilityLabel() == "System audio" })
         let microphone = try #require(buttons.first { $0.accessibilityLabel() == "Microphone" })
-        let input = try #require(views.compactMap { $0 as? NSPopUpButton }
-            .first { $0.accessibilityLabel() == "Microphone input" })
         let status = try #require(views.compactMap { $0 as? NSTextField }
             .first { $0.stringValue == "Microphone recording is disabled" })
         #expect(system.state == .on)
         #expect(microphone.state == .off)
         #expect(system.image != nil)
         #expect(microphone.image != nil)
-        #expect(!input.isEnabled)
 
         microphone.performClick(nil)
         #expect(settings.recording.systemAudio)
         #expect(settings.recording.microphone)
-        #expect(input.isEnabled)
-        #expect(status.stringValue == "Microphone recording is enabled")
+        #expect(status.stringValue == "Uses your Mac’s default microphone")
 
         system.performClick(nil)
         #expect(!settings.recording.systemAudio)
         #expect(settings.recording.microphone)
-        #expect(input.isEnabled)
 
         microphone.performClick(nil)
         #expect(!settings.recording.systemAudio)
         #expect(!settings.recording.microphone)
         #expect(settings.recording.frameRate == .fps120)
-        #expect(!input.isEnabled)
+        #expect(settings.recording.videoBitrate == 20_000_000)
         #expect(status.stringValue == "Microphone recording is disabled")
     }
 
