@@ -9,6 +9,15 @@ open dist/Karuto.app
 
 The build selects an Apple Development certificate when exactly one is available. Set `KARUTO_SIGN_IDENTITY` to a certificate fingerprint when needed. `KARUTO_SIGN_IDENTITY=-` creates an ad-hoc build, whose privacy grants may need renewing after a rebuild.
 
+For scripting, build the development app and skip first-launch setup for that run:
+
+```sh
+KARUTO_DEV_BUILD=1 bash scripts/build.sh
+"dist/Karuto Dev.app/Contents/MacOS/Karuto" --dev-skip-setup
+```
+
+The development app keeps its own preferences and uses the normal signing identity. The setup flag leaves onboarding progress intact. Screen capture and automatic scrolling still require their macOS permissions.
+
 Run the Swift and Rust test suites with:
 
 ```sh

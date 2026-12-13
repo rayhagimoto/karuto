@@ -21,10 +21,15 @@ if [[ "$sign_identity" == '-' ]]; then
 fi
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/ModuleCache"
-cargo build --manifest-path stitcher/Cargo.toml --release --offline
-swift build -c release --disable-sandbox --cache-path "$PWD/.build/cache" --config-path "$PWD/.build/config" --security-path "$PWD/.build/security" -debug-info-format none
-bin_dir=$(swift build -c release --disable-sandbox --cache-path "$PWD/.build/cache" --config-path "$PWD/.build/config" --security-path "$PWD/.build/security" --show-bin-path)
+build_options=(-c release --disable-sandbox --cache-path "$PWD/.build/cache" --config-path "$PWD/.build/config" --security-path "$PWD/.build/security")
 app="$PWD/dist/Karuto.app"
+if [[ "${KARUTO_DEV_BUILD:-0}" == 1 ]]; then
+  build_options+=(--scratch-path "$PWD/.build/dev" -Xswiftc -DKARUTO_DEV_BUILD)
+  app="$PWD/dist/Karuto Dev.app"
+fi
+cargo build --manifest-path stitcher/Cargo.toml --release --offline
+swift build "${build_options[@]}" -debug-info-format none
+bin_dir=$(swift build "${build_options[@]}" --show-bin-path)
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin_dir/Karuto" "$app/Contents/MacOS/Karuto"
 cp Resources/Info.plist "$app/Contents/Info.plist"

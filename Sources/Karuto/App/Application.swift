@@ -35,7 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
+            #if KARUTO_DEV_BUILD
+            let settings = AppSettings(defaults: UserDefaults(suiteName: "local.karuto.development") ?? .standard)
+            let skipsSetup = CommandLine.arguments.contains("--dev-skip-setup")
+            #else
             let settings = AppSettings()
+            let skipsSetup = false
+            #endif
             NSApp.appearance = settings.appearance.appearance
             let appIconController = AppIconController(settings: settings)
             self.appIconController = appIconController
@@ -50,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let keymap = KeymapController(settings: settings)
             self.keymap = keymap
             coordinator.configureKeymap(keymap)
-            let firstLaunchSetup = FirstLaunchSetup(settings: settings, support: setupSupport, captureShortcut: { [weak keymap] in
+            let firstLaunchSetup = FirstLaunchSetup(settings: settings, support: setupSupport, skipsSetup: skipsSetup, captureShortcut: { [weak keymap] in
                 keymap?.activeCaptureShortcut
             }, openCapture: { [weak coordinator] in
                 coordinator?.openToolbar()
