@@ -49,13 +49,13 @@ Click the sliders icon beside the checkmark to open **Annotation palette size**.
 
 Press **O** to highlight recognizable text in an area, window, or display. For an area selection, click the text-viewfinder icon in the selection toolbar to toggle recognition. The highlighted icon indicates that text recognition is on. Double-click a word to copy it, drag across a passage and press **Command–C**, or press **Return** to copy all recognized text. The overlay stays open, so you can copy another passage without taking a screenshot. Requires a Mac with Live Text support.
 
-https://github.com/user-attachments/assets/a86b91fc-5992-4f61-aeb7-cbc098fe1b3c
+https://github.com/user-attachments/assets/4cf8bb64-f10a-4873-b122-7d6b0d92d0dc
 
 ### Capture a scrolling page
 
 Choose the **Scrolling** icon (a document with a down arrow), select a pane in a browser or Mac app, and let Karuto scroll downward. You can move the pointer outside the pane during automatic capture. Keep its window visible and frontmost. It checks which content moves, outlines the verified region, and stitches overlapping frames into one PNG. Choose **Scroll Manually** to use your trackpad, mouse wheel, or scrolling shortcuts. Use **Up** and **Down** by default or change them in Keyboard Shortcuts. Scroll down to add content, then choose **Finish**. If Karuto can’t verify a single moving pane, choose **Adjust Area**. With macOS Accessibility access, Karuto directs scrolling shortcuts to the selected pane and paces fast wheel or trackpad input as frames arrive. Automatic scrolling and pane suggestions also use this access.
 
-https://github.com/user-attachments/assets/f677763f-dd78-412e-bd28-64d973ed0320
+https://github.com/user-attachments/assets/9ab7ea6e-74d3-46d2-ad8a-b6c2465fb1ca
 
 ### Record the screen
 
