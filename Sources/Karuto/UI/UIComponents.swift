@@ -399,15 +399,17 @@ final class CaptureSurface: NSView {
     let contentView = NSView()
     var cornerRadius: CGFloat = 16 { didSet { updateCornerRadius() } }
     private var effectView: NSView?
+    private let strongBackdrop: Bool
 
-    init(frame: NSRect = .zero, interactive: Bool = true) {
+    init(frame: NSRect = .zero, interactive: Bool = true, strongBackdrop: Bool = false) {
+        self.strongBackdrop = strongBackdrop
         super.init(frame: frame)
+        contentView.wantsLayer = true
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular
             glass.contentView = contentView
-            // The native effect supplies refraction, blur, and its own edge
-            // treatment. No painted tint or extra border sits over the glass.
+            // The native effect supplies refraction, blur, and its own edge treatment.
             if #available(macOS 27.0, *) { glass.effectIsInteractive = interactive }
             effectView = glass
             pinSubview(glass, to: self)
@@ -431,8 +433,26 @@ final class CaptureSurface: NSView {
             pinSubview(contentView, to: material)
         }
         updateCornerRadius()
+        updateBackdrop()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBackdrop()
+    }
+
+    private func updateBackdrop() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let lightTint = isDark ? nil : AppearancePreference.lightSurfaceColor
+        let backdrop = strongBackdrop ? (lightTint ?? .black) : lightTint
+        if #available(macOS 26.0, *), let glass = effectView as? NSGlassEffectView {
+            glass.tintColor = lightTint?.withAlphaComponent(0.65)
+            contentView.layer?.backgroundColor = backdrop?.withAlphaComponent(strongBackdrop ? 0.55 : 0.35).cgColor
+        } else {
+            contentView.layer?.backgroundColor = backdrop?.withAlphaComponent(0.55).cgColor
+        }
+    }
 
     private func updateCornerRadius() {
         if #available(macOS 26.0, *), let glass = effectView as? NSGlassEffectView {

@@ -12,11 +12,20 @@ struct OverlayAppearanceTests {
         window.contentView = surface
         let button = CaptureToolbarButton("Area", symbol: "viewfinder")
         surface.content.addSubview(button)
+        let captureSurface = CaptureSurface(strongBackdrop: true)
+        surface.content.addSubview(captureSurface)
         defer { window.close() }
         for (appearance, expected) in [(NSAppearance.Name.aqua, NSAppearance.Name.aqua), (.darkAqua, .darkAqua)] {
             window.appearance = NSAppearance(named: appearance)
             #expect(surface.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == expected)
             #expect(button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == expected)
+            let toolbarColor = expected == .aqua ? AppearancePreference.lightSurfaceColor : .black
+            #expect(captureSurface.contentView.layer?.backgroundColor == toolbarColor.withAlphaComponent(0.55).cgColor)
+            if expected == .aqua {
+                let settingsBackground = try #require(surface.content.layer?.backgroundColor)
+                let cream = AppearancePreference.lightSurfaceColor.withAlphaComponent(settingsBackground.alpha)
+                #expect(settingsBackground == cream.cgColor)
+            }
         }
     }
     @Test func checkedSymbolExposesItsStateInBothAppearances() {

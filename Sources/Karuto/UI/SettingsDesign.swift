@@ -104,7 +104,7 @@ final class SettingsGlassSurface: NSView {
         // Subdue color from the desktop while letting the glass show through.
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let color = (isDark ? darkTint : nil) ?? .windowBackgroundColor
+            let color = isDark ? (darkTint ?? .windowBackgroundColor) : AppearancePreference.lightSurfaceColor
             let strength = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : opacity
             tintGlass?(color.withAlphaComponent(0.65 * strength))
             content.layer?.backgroundColor = color.withAlphaComponent(0.78 * strength).cgColor

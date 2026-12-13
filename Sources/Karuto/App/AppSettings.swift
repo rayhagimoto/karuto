@@ -2,6 +2,9 @@ import AppKit
 
 enum AppearancePreference: String, CaseIterable {
     case system = "System", light = "Light", dark = "Dark"
+
+    static let lightSurfaceColor = NSColor(srgbRed: 243 / 255, green: 239 / 255, blue: 232 / 255, alpha: 1)
+
     var appearance: NSAppearance? {
         switch self {
         case .system: nil

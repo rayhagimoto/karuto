@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Karuto materials sample</title>
+<style>
+  :root { color-scheme: light; background: #f3efe8; }
+
+  body {
+    margin: 0;
+    color: #2b2826;
+    font: 27px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  main {
+    box-sizing: border-box;
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 99px 30px 70px;
+  }
+
+  article {
+    box-sizing: border-box;
+    min-height: 414px;
+    padding: 44px 58px;
+    border: 1px solid #ded4c8;
+    background: #fcf9f2;
+  }
+
+  h1 { font: 400 38px Georgia, serif; margin: 0 0 24px; }
+  ul { list-style: none; padding: 0; margin: 0; }
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 21px;
+    padding: 15px 0;
+    border-top: 1px solid #ded4c8;
+  }
+
+  li::before {
+    content: "";
+    flex: 0 0 26px;
+    height: 26px;
+    border: 1px solid #a99b8d;
+    background: #cfb499;
+  }
+
+  li:nth-child(2)::before { background: #eee0c8; }
+  li:last-child::before { background: #bca5a9; }
+</style>
+<main>
+  <article>
+    <h1>Materials</h1>
+    <ul>
+      <li>White oak</li>
+      <li>Rice paper</li>
+      <li>Natural linen</li>
+    </ul>
+  </article>
+</main>
+</html>
