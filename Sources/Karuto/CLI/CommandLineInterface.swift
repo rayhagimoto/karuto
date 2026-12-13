@@ -66,11 +66,12 @@ enum KarutoCLI {
         \(targetHelp)
         """
         case "record": return """
-        Usage: karuto record TARGET --output PATH --duration SECONDS [--native]
+        Usage: karuto record TARGET --output PATH --duration SECONDS [--native | --fit-1080p]
                              [--fps 30|60|120] [--system-audio] [--microphone] [--no-cursor]
+                             [--quality balanced|larger-file|native|smaller-file]
         Records H.264 MP4 for 0.1–3600 seconds. PATH must not already exist;
-        parent directory must exist. Resolution defaults to 1080p; --native uses
-        the target's native resolution. Frame rate defaults to 30 fps.
+        parent directory must exist. Resolution defaults to native. Use --fit-1080p
+        to fit within 1920 × 1080. Defaults are 30 fps and Balanced quality.
         Audio is disabled unless requested.
         \(targetHelp)
         Example: karuto record --display 1 --duration 5 --output /tmp/demo.mp4
@@ -97,8 +98,9 @@ enum KarutoCLI {
         var duration: Double?
         var cursor: Bool
         var shadow = true
-        var native = false
+        var resolution: RecordingResolution?
         var frameRate: RecordingFrameRate?
+        var quality: RecordingQuality?
         var systemAudio = false
         var microphone = false
     }
@@ -150,7 +152,15 @@ enum KarutoCLI {
             case "--cursor" where !recording: request.cursor = true
             case "--no-shadow" where !recording: request.shadow = false
             case "--no-cursor" where recording: request.cursor = false
-            case "--native" where recording: request.native = true
+            case "--native" where recording, "--fit-1080p" where recording:
+                guard request.resolution == nil else { throw Failure("Specify at most one recording resolution") }
+                request.resolution = flag == "--native" ? .native : .hd1080
+            case "--quality" where recording:
+                guard request.quality == nil else { throw Failure("Quality specified twice") }
+                guard let quality = RecordingQuality(rawValue: try value(flag)) else {
+                    throw Failure("--quality must be balanced, larger-file, native, or smaller-file")
+                }
+                request.quality = quality
             case "--system-audio" where recording: request.systemAudio = true
             case "--microphone" where recording: request.microphone = true
             default: throw Failure("Unknown option: \(flag)")
@@ -225,8 +235,8 @@ enum KarutoCLI {
             defer { try? FileManager.default.removeItem(at: temporary) }
             if recording {
                 let options = RecordingOptions(systemAudio: request.systemAudio, microphone: request.microphone,
-                                               showsCursor: request.cursor, resolution: request.native ? .native : .hd1080,
-                                               frameRate: request.frameRate ?? .fps30)
+                                               showsCursor: request.cursor, resolution: request.resolution ?? .native,
+                                               frameRate: request.frameRate ?? .fps30, quality: request.quality ?? .balanced)
                 try await engine.startRecording(target: target, options: options, to: temporary)
                 var recordingFailure: Error?
                 let timer = Task { try await Task.sleep(for: .seconds(request.duration!)) }

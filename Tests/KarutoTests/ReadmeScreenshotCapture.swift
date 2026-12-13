@@ -215,7 +215,7 @@ struct ReadmeScreenshotCapture {
         defer { controls.dismiss() }
         if recording {
             controls.show(title: "Recording", message: "00:03", stopTitle: "Stop", allowsCancel: false,
-                          recordingAudio: RecordingOptions())
+                          recordingOptions: RecordingOptions())
         } else {
             controls.show(title: "Automatic scrolling", message: "Moving area 760 × 566 · 1,030 px captured.",
                           stopTitle: "Finish", allowsManual: true)

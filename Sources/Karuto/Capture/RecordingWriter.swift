@@ -2,7 +2,7 @@
 @preconcurrency import ScreenCaptureKit
 
 /// ScreenCaptureKit's built-in file writer ends the clip on configuration changes.
-/// Keep a separate writer so audio sources can change while video stays continuous.
+/// Keep a separate writer so audio and pointer visibility can change within a clip.
 final class RecordingWriter: NSObject, SCStreamOutput, @unchecked Sendable {
     let queue = DispatchQueue(label: "app.karuto.recording")
     private let writer: AVAssetWriter
@@ -16,10 +16,18 @@ final class RecordingWriter: NSObject, SCStreamOutput, @unchecked Sendable {
     private var videoEnd: CMTime = .zero
     private var acceptingSamples = true
 
-    init(url: URL, width: Int, height: Int, frameRate: Int,
+    init(url: URL, width: Int, height: Int, options: RecordingOptions,
          onStart: @escaping @Sendable () -> Void, onError: @escaping @Sendable (Error) -> Void) throws {
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        let bitrate = min(80_000_000, max(1_000_000, width * height * frameRate / 8))
+        let frameRate = options.frameRate.rawValue
+        let balancedBitrate = min(40_000_000, max(1_000_000, width * height * frameRate / 8))
+        let bitrateMultiplier: Double = switch options.quality {
+        case .balanced: 1
+        case .largerFile: 1.5
+        case .native: 2
+        case .smallerFile: 0.5
+        }
+        let bitrate = Int(Double(balancedBitrate) * bitrateMultiplier)
         video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
@@ -176,13 +184,11 @@ final class RecordingWriter: NSObject, SCStreamOutput, @unchecked Sendable {
         }
 
         // Export a single mixed audio track and copy the encoded video as-is.
-        let folder = url.deletingLastPathComponent()
+        let files = FileManager.default
+        let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+        defer { try? files.removeItem(at: folder) }
         let audioURL = folder.appendingPathComponent("MixedAudio.m4a")
         let mergedURL = folder.appendingPathComponent("MixedRecording.mp4")
-        defer {
-            try? FileManager.default.removeItem(at: audioURL)
-            try? FileManager.default.removeItem(at: mergedURL)
-        }
         guard let audioExport = AVAssetExportSession(asset: timeline, presetName: AVAssetExportPresetAppleM4A) else {
             throw CaptureError.stoppedUnexpectedly
         }
@@ -208,6 +214,6 @@ final class RecordingWriter: NSObject, SCStreamOutput, @unchecked Sendable {
             throw CaptureError.stoppedUnexpectedly
         }
         try await mergedExport.export(to: mergedURL, as: .mp4)
-        _ = try FileManager.default.replaceItemAt(url, withItemAt: mergedURL)
+        _ = try files.replaceItemAt(url, withItemAt: mergedURL)
     }
 }

@@ -70,22 +70,36 @@ enum RecordingFrameRate: Int, CaseIterable, Sendable {
     case fps30 = 30, fps60 = 60, fps120 = 120
 }
 
+enum RecordingQuality: String, CaseIterable, Sendable {
+    case balanced, largerFile = "larger-file", native, smallerFile = "smaller-file"
+
+    var title: String {
+        switch self {
+        case .balanced: "Balanced"
+        case .largerFile: "Larger file"
+        case .native: "Native"
+        case .smallerFile: "Smaller file"
+        }
+    }
+}
+
 struct RecordingOptions: Sendable {
     var systemAudio = false
     var microphone = false
-    var microphoneID: String? = nil
     var showsCursor = true
-    var resolution: RecordingResolution = .hd1080
+    var resolution: RecordingResolution = .native
     var frameRate: RecordingFrameRate = .fps30
+    var quality: RecordingQuality = .balanced
 }
 
-enum RecordingAudioSource: CaseIterable, Sendable {
-    case microphone, systemAudio
+enum RecordingToggle: CaseIterable, Sendable {
+    case microphone, systemAudio, pointer
 
     var option: WritableKeyPath<RecordingOptions, Bool> {
         switch self {
         case .microphone: \.microphone
         case .systemAudio: \.systemAudio
+        case .pointer: \.showsCursor
         }
     }
 }

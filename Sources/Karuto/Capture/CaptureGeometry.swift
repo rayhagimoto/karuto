@@ -54,7 +54,7 @@ enum CaptureError: LocalizedError {
         case .invalidArea: "Choose a nonempty area entirely within one display."
         case .busy: "A capture is already in progress. Finish it before starting another."
         case .notRecording: "There is no active recording to stop."
-        case .recordingTooLarge: "This recording is too large for the alpha's H.264 output. Choose 1080p or a smaller area."
+        case .recordingTooLarge: "This recording is too large for H.264 output. Choose a smaller area, or use --fit-1080p from the command line."
         case .appshotTooLarge: "Choose a smaller appshot region: at most 4096 pixels wide, 8192 pixels tall and 8 million pixels total."
         case .recordingTimedOut: "Recording did not start or finish in time. Please try again."
         case .stoppedUnexpectedly: "Capture stopped unexpectedly. The target may have closed or screen access may have changed."
