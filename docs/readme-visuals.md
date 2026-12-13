@@ -10,17 +10,17 @@ Give the lookbook an ivory canvas and broad margins. Use a short charcoal bar an
 
 | README section | Asset | Capture instructions |
 | --- | --- | --- |
-| Header | `assets/Karuto-README-Header.png` | Keep recognizable Karuto branding. Set it against warm paper with clean charcoal lettering and restrained framing. Use a wide crop that stays readable at mobile README widths. |
-| Select and capture | `assets/screenshots/capture-toolbar-light.png` | This is the main product image. Select the lantern and bench illustration with two caption lines. Keep the full outline, its dimensions, and the compact Snapshot toolbar visible. Crop away the menu bar and unrelated desktop. |
-| Select and capture | `assets/screenshots/toolbar-size-slider.png` | Use the same page and region. Open Capture options and show Toolbar size at 1.41× if it can be set reliably. Crop tight enough to read the slider while retaining the associated toolbar. |
-| Annotate before capture | `assets/screenshots/area-annotations.png` | Annotate the lantern composition. Use spare mauve marks such as a numbered callout and ellipse. Show Mosaic or text formatting where it fits without obscuring the illustration. Describe only the visible tools in the alt text. |
-| Annotate before capture | `assets/screenshots/annotation-palette-size.png` | Show the palette's own size menu in the same selection, with nearby controls visible. Keep any 1.41× claim consistent with the displayed value. |
-| Copy text directly from the screen | `assets/screenshots/inline-ocr.png` | Use a warm-paper materials card containing “White oak”, “Rice paper”, and “Natural linen”. Select one phrase with the actual OCR overlay and keep the text and selection legible. |
-| Capture a scrolling page | `assets/screenshots/scrolling-capture.png` and `scrolling-result.png` | Start on the lantern, scroll into the vase or linen, and capture Karuto's verified bounds and session controls after it adds content. Export the actual stitched PNG and check that all three scenes appear once in order. |
-| Record the screen | `assets/screenshots/recording-setup.png` | Open Screen Recording setup. Show the Default 8 Mbps preset, 30 fps, and audio off. Keep the setup title, controls, and Start Recording action legible. |
-| Record the screen | `assets/screenshots/recording-capture.png` and `recording-demo.mp4` | Show a live recording state with Karuto's red frame and stop control. In a five- to eight-second silent Area or Window capture, pause on the lantern, scroll through the vase, and settle on the linen. Use a static linked poster in the README and link directly to the H.264 MP4 for playback. |
-| Use the capture preview | `assets/screenshots/result-preview.png` | Capture the annotated lantern scene with Karuto. Show the corner preview, its metadata, and its action buttons, with a close crop and warm background. |
-| Customize Karuto | `assets/screenshots/settings-appearance-current.png` and `settings-shortcuts-current.png` | Show explicit Light appearance in the first window and representative shortcuts plus the macOS shortcut guidance in the second. Align their crop, margins, and scale. Keep tap targets and labels readable. |
+| Header | `assets/screenshots/japandi/header.png` | Keep recognizable Karuto branding. Set it against warm paper with clean charcoal lettering and restrained framing. Use a wide crop that stays readable at mobile README widths. |
+| Select and capture | `assets/screenshots/japandi/capture-toolbar-light.png` | This is the main product image. Select the lantern and bench illustration with two caption lines. Keep the full outline, its dimensions, and the compact Snapshot toolbar visible. Crop away the menu bar and unrelated desktop. |
+| Select and capture | `assets/screenshots/japandi/toolbar-size-slider.png` | Use the same page and region. Open Capture options and show Toolbar size at 1.41× if it can be set reliably. Crop tight enough to read the slider while retaining the associated toolbar. |
+| Annotate before capture | `assets/screenshots/japandi/area-annotations.png` | Annotate the lantern composition. Use spare mauve marks such as a numbered callout and ellipse. Show Mosaic or text formatting where it fits without obscuring the illustration. Describe only the visible tools in the alt text. |
+| Annotate before capture | `assets/screenshots/japandi/annotation-palette-size.png` | Show the palette's own size menu in the same selection, with nearby controls visible. Keep any 1.41× claim consistent with the displayed value. |
+| Copy text directly from the screen | `assets/screenshots/japandi/inline-ocr.png` | Use a warm-paper materials card containing “White oak”, “Rice paper”, and “Natural linen”. Select one phrase with the actual OCR overlay and keep the text and selection legible. |
+| Capture a scrolling page | `assets/screenshots/japandi/scrolling-capture.png` and `scrolling-result.png` | Start on the lantern, scroll into the vase or linen, and capture Karuto's verified bounds and session controls after it adds content. Export the actual stitched PNG and check that all three scenes appear once in order. |
+| Record the screen | `assets/screenshots/japandi/recording-setup.png` | Open Screen Recording setup. Show the Default 8 Mbps preset, 30 fps, and audio off. Keep the setup title, controls, and Start Recording action legible. |
+| Record the screen | `assets/screenshots/japandi/recording-capture.png` and `recording-demo.mp4` | Show a live recording state with Karuto's red frame and stop control. In a five- to eight-second silent Area or Window capture, pause on the lantern, scroll through the vase, and settle on the linen. Use a static linked poster in the README and link directly to the H.264 MP4 for playback. |
+| Use the capture preview | `assets/screenshots/japandi/result-preview.png` | Capture the annotated lantern scene with Karuto. Show the corner preview, its metadata, and its action buttons, with a close crop and warm background. |
+| Customize Karuto | `assets/screenshots/japandi/settings-appearance-current.png` and `settings-shortcuts-current.png` | Show explicit Light appearance in the first window and representative shortcuts plus the macOS shortcut guidance in the second. Align their crop, margins, and scale. Keep tap targets and labels readable. |
 | Installation and getting started | Existing feature visuals as references | Keep these steps text-first and link to the relevant feature sections where useful. Credits, License, Alpha limitations, CLI, and Development remain text-first. |
 
 ## Capture and integration
@@ -48,7 +48,7 @@ scripts/karuto record --window "$window_id" --duration 8 --fps 30 --no-cursor \
 
 When recording starts, focus the lookbook and press **R** to reset to the lantern and begin the timed scroll. This mode pauses before moving and stops on the final scene. Capture a browser content area instead by replacing `--window "$window_id"` with `--area DISPLAY_ID X Y WIDTH HEIGHT`. Read the current display IDs with `scripts/karuto list displays`. Area values are global AppKit points measured from the primary display’s bottom-left corner.
 
-Inspect the result before copying it into `assets/screenshots`. The output should contain one H.264 video stream, show motion through all three scenes, and contain no audio.
+Inspect the result before copying it into `assets/screenshots/japandi`. The output should contain one H.264 video stream, show motion through all three scenes, and contain no audio.
 
 ```sh
 ffprobe -v error -show_entries stream=codec_type,codec_name,width,height:format=duration,size \
@@ -62,4 +62,4 @@ scripts/karuto scroll --area DISPLAY_ID X Y WIDTH HEIGHT --duration 30 \
   --output "$output_dir/scrolling-result.png"
 ```
 
-If automatic input cannot find the moving pane, narrow the rectangle to the document and retry. For manual capture, add `--manual`, keep `--duration`, and scroll slowly with enough overlap between browser viewports. Verify that the result includes the three scenes in order and that Karuto does not report a partial capture before copying it into `assets/screenshots`.
+If automatic input cannot find the moving pane, narrow the rectangle to the document and retry. For manual capture, add `--manual`, keep `--duration`, and scroll slowly with enough overlap between browser viewports. Verify that the result includes the three scenes in order and that Karuto does not report a partial capture before copying it into `assets/screenshots/japandi`.
