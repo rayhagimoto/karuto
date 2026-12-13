@@ -55,9 +55,7 @@ Press **O** to highlight recognizable text in an area, window, or display. For a
 
 Choose the **Scrolling** icon (a document with a down arrow), select a pane in a browser or Mac app, and let Karuto scroll downward. You can move the pointer outside the pane during automatic capture. Keep its window visible and frontmost. It checks which content moves, outlines the verified region, and stitches overlapping frames into one PNG. Choose **Scroll Manually** to use your trackpad, mouse wheel, or scrolling shortcuts. Use **Up** and **Down** by default or change them in Keyboard Shortcuts. Scroll down to add content, then choose **Finish**. If Karuto can’t verify a single moving pane, choose **Adjust Area**. With macOS Accessibility access, Karuto directs scrolling shortcuts to the selected pane and paces fast wheel or trackpad input as frames arrive. Automatic scrolling and pane suggestions also use this access.
 
-![Karuto stitching a scrolling lookbook with a paper lantern, ceramic vase, and folded linen](assets/screenshots/japandi/scrolling-capture.png)
-
-[Open the full stitched lookbook (PNG)](assets/screenshots/japandi/scrolling-result.png)
+https://github.com/user-attachments/assets/900b9e08-3350-41fc-9699-863686521b5b
 
 ### Record the screen
 
@@ -67,17 +65,13 @@ For targets over 4096 pixels on either side, select a smaller area.
 
 The red outline marks what Karuto is recording and follows the selected window when it moves or resizes. Use the recording controls to toggle the pointer, microphone, and system audio while recording. You can open the capture toolbar to take a screenshot during a recording.
 
-<img src="assets/screenshots/japandi/recording-setup.png" width="480" alt="Karuto’s Screen Recording setup with Low, Default, and High bitrate presets, 30 fps, and independent audio and pointer controls">
-
-[![Karuto recording the lookbook, with a red recording outline and the stop control visible](assets/screenshots/japandi/recording-capture.png)](assets/screenshots/japandi/recording-demo.mp4)
-
-[Watch the lookbook scroll recorded with Karuto (MP4)](assets/screenshots/japandi/recording-demo.mp4)
+https://github.com/user-attachments/assets/93747430-fa5c-4527-be59-8097d62e7789
 
 ### Use the capture preview
 
 Copy, save, reveal, or trash a screenshot from its corner preview. Drag a capture into another app or open a recording in your default player. Settings control how long previews stay visible, whether screenshots and scrolling screenshots save automatically, and whether they copy to the clipboard. Scrolling screenshots save automatically by default.
 
-<img src="assets/screenshots/japandi/result-preview.png" width="308" alt="Corner preview of the annotated lantern illustration with PNG details and action buttons">
+https://github.com/user-attachments/assets/36a4f7fd-deed-460e-adc7-7f7c3f5a9443
 
 ### Customize Karuto
 
