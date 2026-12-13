@@ -65,7 +65,7 @@ For targets over 4096 pixels on either side, select a smaller area.
 
 The red outline marks what Karuto is recording and follows the selected window when it moves or resizes. Use the recording controls to toggle the pointer, microphone, and system audio while recording. You can open the capture toolbar to take a screenshot during a recording.
 
-https://github.com/user-attachments/assets/93747430-fa5c-4527-be59-8097d62e7789
+https://github.com/user-attachments/assets/395b37ca-d214-4ecc-9f7d-9e13b5813a13
 
 ### Use the capture preview
 
