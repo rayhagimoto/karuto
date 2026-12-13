@@ -49,7 +49,7 @@ Click the sliders icon beside the checkmark to open **Annotation palette size**.
 
 Press **O** to highlight recognizable text in an area, window, or display. For an area selection, click the text-viewfinder icon in the selection toolbar to toggle recognition. The highlighted icon indicates that text recognition is on. Double-click a word to copy it, drag across a passage and press **Command–C**, or press **Return** to copy all recognized text. The overlay stays open, so you can copy another passage without taking a screenshot. Requires a Mac with Live Text support.
 
-https://github.com/user-attachments/assets/4cf8bb64-f10a-4873-b122-7d6b0d92d0dc
+https://github.com/user-attachments/assets/ef7beda8-d20b-40f8-a558-3327fbaeefd0
 
 ### Capture a scrolling page
 
