@@ -47,13 +47,13 @@ Click the sliders icon beside the checkmark to open **Annotation palette size**.
 
 ### Copy text directly from the screen
 
-Press **O** to highlight recognizable text in an area, window, or display. For an area selection, click the text-viewfinder icon in the selection toolbar to toggle recognition. The highlighted icon indicates that text recognition is on. Double-click a word to copy it, drag across a passage and press **Command–C**, or press **Return** to copy all recognized text. The overlay stays open, so you can copy another passage without taking a screenshot. Requires a Mac with Live Text support.
+Press **O** to toggle Live Text in an area, window, or display. Press **Command–C** to copy a selected passage. Requires a Mac with Live Text support.
 
 https://github.com/user-attachments/assets/ef7beda8-d20b-40f8-a558-3327fbaeefd0
 
 ### Capture a scrolling page
 
-Choose the **Scrolling** icon (a document with a down arrow), select a pane in a browser or Mac app, and let Karuto scroll downward. You can move the pointer outside the pane during automatic capture. Keep its window visible and frontmost. It checks which content moves, outlines the verified region, and stitches overlapping frames into one PNG. Choose **Scroll Manually** to use your trackpad, mouse wheel, or scrolling shortcuts. Use **Up** and **Down** by default or change them in Keyboard Shortcuts. Scroll down to add content, then choose **Finish**. If Karuto can’t verify a single moving pane, choose **Adjust Area**. With macOS Accessibility access, Karuto directs scrolling shortcuts to the selected pane and paces fast wheel or trackpad input as frames arrive. Automatic scrolling and pane suggestions also use this access.
+Keep the target window visible and frontmost. Automatic scrolling and pane suggestions require macOS Accessibility access. In manual mode, scroll with your trackpad, mouse wheel, or **Up** and **Down**. If Karuto can’t verify a single moving pane, choose **Adjust Area**.
 
 https://github.com/user-attachments/assets/9ab7ea6e-74d3-46d2-ad8a-b6c2465fb1ca
 
