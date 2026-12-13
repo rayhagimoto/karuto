@@ -142,8 +142,7 @@ final class CaptureEngine {
             guard session?.id == active.id, !active.stopping else { throw CancellationError() }
             guard resolved.excludesCaptureControls else { throw CaptureError.exclusionUnavailable }
             let size = try CaptureGeometry.recordingSize(width: resolved.configuration.width,
-                                                        height: resolved.configuration.height,
-                                                        resolution: options.resolution)
+                                                        height: resolved.configuration.height)
             let config = resolved.configuration
             config.width = size.width
             config.height = size.height

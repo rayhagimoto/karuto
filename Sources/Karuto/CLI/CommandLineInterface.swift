@@ -66,12 +66,11 @@ enum KarutoCLI {
         \(targetHelp)
         """
         case "record": return """
-        Usage: karuto record TARGET --output PATH --duration SECONDS [--native | --fit-1080p]
+        Usage: karuto record TARGET --output PATH --duration SECONDS [--bitrate RATE]
                              [--fps 30|60|120] [--system-audio] [--microphone] [--no-cursor]
-                             [--quality balanced|larger-file|native|smaller-file]
-        Records H.264 MP4 for 0.1–3600 seconds. PATH must not already exist;
-        parent directory must exist. Resolution defaults to native. Use --fit-1080p
-        to fit within 1920 × 1080. Defaults are 30 fps and Balanced quality.
+        Records native-resolution H.264 MP4 for 0.1–3600 seconds. PATH must not already
+        exist; the parent directory must exist. Defaults are 30 fps and 8 Mbps.
+        Set target video bitrate in bits per second, optionally with k or M (e.g. 8M).
         Audio is disabled unless requested.
         \(targetHelp)
         Example: karuto record --display 1 --duration 5 --output /tmp/demo.mp4
@@ -98,9 +97,8 @@ enum KarutoCLI {
         var duration: Double?
         var cursor: Bool
         var shadow = true
-        var resolution: RecordingResolution?
         var frameRate: RecordingFrameRate?
-        var quality: RecordingQuality?
+        var videoBitrate: Int?
         var systemAudio = false
         var microphone = false
     }
@@ -152,15 +150,10 @@ enum KarutoCLI {
             case "--cursor" where !recording: request.cursor = true
             case "--no-shadow" where !recording: request.shadow = false
             case "--no-cursor" where recording: request.cursor = false
-            case "--native" where recording, "--fit-1080p" where recording:
-                guard request.resolution == nil else { throw Failure("Specify at most one recording resolution") }
-                request.resolution = flag == "--native" ? .native : .hd1080
-            case "--quality" where recording:
-                guard request.quality == nil else { throw Failure("Quality specified twice") }
-                guard let quality = RecordingQuality(rawValue: try value(flag)) else {
-                    throw Failure("--quality must be balanced, larger-file, native, or smaller-file")
-                }
-                request.quality = quality
+            case "--native" where recording: break // Recognize existing scripts that explicitly request native resolution.
+            case "--bitrate" where recording:
+                guard request.videoBitrate == nil else { throw Failure("Bitrate specified twice") }
+                request.videoBitrate = try parseBitrate(value(flag))
             case "--system-audio" where recording: request.systemAudio = true
             case "--microphone" where recording: request.microphone = true
             default: throw Failure("Unknown option: \(flag)")
@@ -170,6 +163,19 @@ enum KarutoCLI {
         guard request.target != nil, request.output != nil else { throw Failure("A target and --output are required") }
         if recording && request.duration == nil { throw Failure("--duration is required for recording") }
         return request
+    }
+
+    private static func parseBitrate(_ raw: String) throws -> Int {
+        let multiplier: Double = switch raw.last {
+        case "k", "K": 1_000
+        case "M": 1_000_000
+        default: 1
+        }
+        let number = multiplier == 1 ? raw[...] : raw.dropLast()
+        guard let rate = Double(number), let bitsPerSecond = Int(exactly: (rate * multiplier).rounded()), bitsPerSecond > 0 else {
+            throw Failure("--bitrate must be positive bits per second, with an optional k or M suffix (for example, 8M)")
+        }
+        return bitsPerSecond
     }
     static func writeJSON(_ value: [String: Any], to handle: FileHandle = .standardOutput) {
         if let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed]) {
@@ -235,8 +241,8 @@ enum KarutoCLI {
             defer { try? FileManager.default.removeItem(at: temporary) }
             if recording {
                 let options = RecordingOptions(systemAudio: request.systemAudio, microphone: request.microphone,
-                                               showsCursor: request.cursor, resolution: request.resolution ?? .native,
-                                               frameRate: request.frameRate ?? .fps30, quality: request.quality ?? .balanced)
+                                               showsCursor: request.cursor, frameRate: request.frameRate ?? .fps30,
+                                               videoBitrate: request.videoBitrate ?? RecordingQuality.standard.rawValue)
                 try await engine.startRecording(target: target, options: options, to: temporary)
                 var recordingFailure: Error?
                 let timer = Task { try await Task.sleep(for: .seconds(request.duration!)) }

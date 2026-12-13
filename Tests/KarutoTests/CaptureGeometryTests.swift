@@ -27,13 +27,13 @@ struct CaptureGeometryTests {
         #expect(throws: CaptureError.self) { try CaptureGeometry.sourceRect(selection: .zero, displayFrame: display) }
     }
 
-    @Test func recordingAspectRatioEvenDimensionsAndNoUpscaling() throws {
-        let portrait = try CaptureGeometry.recordingSize(width: 1800, height: 2880, resolution: .hd1080)
-        #expect(portrait.width == 674)
-        #expect(portrait.height == 1080)
-        let small = try CaptureGeometry.recordingSize(width: 601, height: 399, resolution: .hd1080)
+    @Test func recordingKeepsNativeDimensionsWithEvenPixelAlignment() throws {
+        let portrait = try CaptureGeometry.recordingSize(width: 1800, height: 2880)
+        #expect(portrait.width == 1800)
+        #expect(portrait.height == 2880)
+        let small = try CaptureGeometry.recordingSize(width: 601, height: 399)
         #expect(small.width == 600)
         #expect(small.height == 398)
-        #expect(throws: CaptureError.self) { try CaptureGeometry.recordingSize(width: 6016, height: 3384, resolution: .native) }
+        #expect(throws: CaptureError.self) { try CaptureGeometry.recordingSize(width: 6016, height: 3384) }
     }
 }

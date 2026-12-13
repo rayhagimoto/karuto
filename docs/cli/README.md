@@ -47,13 +47,13 @@ Requires one target and `--output`. Select a target with `--display ID`, `--wind
 
 ```sh
 scripts/karuto record --display 1 --duration 5 --output /tmp/demo.mp4
-scripts/karuto record --window 42 --duration 10 --fps 120 --quality larger-file --system-audio --output /tmp/window.mp4
+scripts/karuto record --window 42 --duration 10 --fps 120 --bitrate 20M --system-audio --output /tmp/window.mp4
 scripts/karuto record --area 1 0 0 800 600 --duration 3 --no-cursor --output /tmp/area.mp4
 ```
 
 Accepts the same target syntax. `--duration` is required and must be 0.1–3600 seconds. Output is H.264 MP4. Use `--fps 30`, `--fps 60`, or `--fps 120` to set the maximum recording frame rate. The default is 30 fps. Actual frame delivery depends on the display and changes in the captured content.
 
-Resolution defaults to native. `--native` requests it explicitly, and `--fit-1080p` fits the output within 1920 × 1080. Use `--quality balanced`, `--quality larger-file`, `--quality native`, or `--quality smaller-file` to control compression. The default is Balanced. `--quality native` uses the least compression at the selected resolution.
+Recordings use native resolution. Set the target video bitrate with `--bitrate`. The default is 8 Mbps. Use bits per second (`8000000`) or decimal units (`8000k`, `8M`, or `2.5M`). The actual bitrate varies with the recorded content. Existing `--native` commands remain valid.
 
 `--system-audio` and `--microphone` opt into audio. `--no-cursor` hides the pointer. The success object contains `path`, `type`, `width`, `height`, and recorded `duration`. Startup and finalization add time beyond the requested duration. Run a separate process for each recording. The CLI supports timed recordings only.
 

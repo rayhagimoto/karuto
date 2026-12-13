@@ -6,9 +6,9 @@
 
 ### Recording
 
-- Record at native resolution with four compression presets in Settings and recording setup. Balanced is the default. Choose Larger file or Native for less compression, or Smaller file for more compression.
+- Record at native resolution with Low (4 Mbps), Default (8 Mbps), and High (20 Mbps) video bitrate presets. Both Settings and recording setup show the target bitrate for each preset.
 - Show or hide the pointer while recording. Microphone capture uses the Mac’s default input.
-- Use `--quality` to select a preset in the CLI. Recordings now default to native resolution. Pass `--fit-1080p` to fit within 1920 × 1080.
+- CLI recordings use native resolution and accept a target video bitrate such as `--bitrate 8M`.
 
 ### Capture and setup
 

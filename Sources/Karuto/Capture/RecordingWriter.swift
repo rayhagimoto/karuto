@@ -20,20 +20,12 @@ final class RecordingWriter: NSObject, SCStreamOutput, @unchecked Sendable {
          onStart: @escaping @Sendable () -> Void, onError: @escaping @Sendable (Error) -> Void) throws {
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let frameRate = options.frameRate.rawValue
-        let balancedBitrate = min(40_000_000, max(1_000_000, width * height * frameRate / 8))
-        let bitrateMultiplier: Double = switch options.quality {
-        case .balanced: 1
-        case .largerFile: 1.5
-        case .native: 2
-        case .smallerFile: 0.5
-        }
-        let bitrate = Int(Double(balancedBitrate) * bitrateMultiplier)
         video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: bitrate,
+                AVVideoAverageBitRateKey: options.videoBitrate,
                 AVVideoExpectedSourceFrameRateKey: frameRate
             ]
         ])
