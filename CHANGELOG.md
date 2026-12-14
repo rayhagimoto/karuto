@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+## Linux 0.2.2 · 2026-12-14
+
 - On Linux, run `karuto update` to refresh Homebrew and upgrade a Karuto installation from the project tap.
 - Run `karuto configure --auto` to set up Ctrl+Shift+4 on Hyprland or GNOME Wayland. GNOME capture remains unverified.
+- Click outside an active text edit to commit it and show the move and resize handles. Click blank space again or press Escape to deselect it.
 
 ## 0.3.0 Alpha 1 · 2026-12-12
 
