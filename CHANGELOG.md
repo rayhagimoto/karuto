@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- On Linux, run `karuto update` to refresh Homebrew and upgrade a Karuto installation from the project tap.
+- Run `karuto configure --auto` to set up Ctrl+Shift+4 on Hyprland or GNOME Wayland. GNOME capture remains unverified.
+
 ## 0.3.0 Alpha 1 · 2026-12-12
 
 ### Recording
@@ -16,6 +19,14 @@
 - Keep the source window’s hover state during capture with a single Karuto crosshair.
 - Click outside an edited text box to switch to move mode. Click away again or press Escape to deselect it. Double-click to add another text box while one is selected.
 - Light appearance uses a warm cream color.
+
+## Linux 0.2.0 · 2026-12-08
+
+- Start recordings at native resolution by default and export constant-rate 30, 60, or 120 fps MP4s.
+- Cycle through Balanced, Larger file, Native, and Smaller file recording quality. Balanced is the default.
+- Control system audio, microphone, and cursor from a themed recording bar centered near the selection.
+- Preview screenshots and recordings in the same card, with video thumbnails and a Trash action for saved captures.
+- See keyboard shortcuts on the capture toolbar.
 
 ## 0.2.0 Alpha 1 · 2026-12-03
 

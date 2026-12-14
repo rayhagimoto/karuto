@@ -42,7 +42,7 @@ sudo pacman -U ./karuto-0.2.0-1-x86_64.pkg.tar.zst
 karuto capture
 ```
 
-For other distributions, see the [Linux source build guide](https://github.com/rayhagimoto/karuto/blob/linux-v0.2.0/linux/README.md).
+For other distributions, see the [Linux guide](linux/README.md).
 
 ## Features
 

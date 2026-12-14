@@ -1,8 +1,7 @@
 //! Bounded vertical screenshot stitching. The caller owns capture and scrolling.
 mod calibration;
 mod png;
-use calibration::CalibratedSession;
-pub use calibration::ContentRect;
+pub use calibration::{CalibratedSession, ContentRect};
 
 use std::ffi::{CStr, c_char};
 use std::fs::{self, File, OpenOptions};
