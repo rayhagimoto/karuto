@@ -2,9 +2,40 @@
 
 # Karuto
 
-A lightweight, local-first capture utility for macOS. Capture screenshots, record your screen, and stitch scrolling content in browsers or Mac apps. Karuto uses a native Swift interface with AppKit and SwiftUI, ScreenCaptureKit, and a small Rust stitching core. No browser extension or cloud account is required.
+Karuto is a lightweight, local-first utility for screenshots, screen recording, and scrolling capture on macOS and Linux (Wayland). No browser extension or cloud account is required. The features and shortcuts below describe the macOS app.
 
 **Alpha.** Karuto is under active development. See the [changelog](CHANGELOG.md) for release notes.
+
+## Installation
+
+**Windows is not supported.**
+
+### macOS
+
+Karuto targets **macOS 15 or later**. [Build Karuto from source](#build-and-set-up-on-macos). A Homebrew cask is planned for a signed, notarized release.
+
+### Linux (Wayland)
+
+Karuto was developed on Omarchy (Hyprland). Display and area capture have also been tested on Sway. Compatibility with Ubuntu’s default GNOME Wayland session is unverified.
+
+**Homebrew preview (x86-64).** With Homebrew installed, first install `grim` and `xdg-utils` using your distribution’s package manager (`sudo apt install grim xdg-utils` on Ubuntu). You also need a working Vulkan driver.
+
+```sh
+brew install --formula rayhagimoto/karuto/karuto
+karuto --version
+karuto capture
+```
+
+Homebrew builds Karuto from source. See the [Karuto tap](https://github.com/rayhagimoto/homebrew-karuto) for optional dependencies and launcher setup.
+
+**Arch Linux.** Download the package from the [Linux 0.2.0 release](https://github.com/rayhagimoto/karuto/releases/tag/linux-v0.2.0) and run:
+
+```sh
+sudo pacman -U ./karuto-0.2.0-1-x86_64.pkg.tar.zst
+karuto capture
+```
+
+For other distributions, see the [Linux source build guide](https://github.com/rayhagimoto/karuto/blob/linux-v0.2.0/linux/README.md).
 
 ## Features
 
@@ -95,7 +126,7 @@ You may use Karuto at home or at work, modify it, and redistribute it under the 
 
 Karuto is provided as-is, without warranty to the extent permitted by law. Support, updates, and review of contributions are at the maintainers’ discretion.
 
-## Installation
+## Build and set up on macOS
 
 Build Karuto locally from source. The build requires Xcode or Command Line Tools with the **macOS 27 SDK**, a Rust toolchain with Cargo, and `librsvg` (`rsvg-convert`). The app targets **macOS 15 or later**. Clone the repository and run the build:
 
