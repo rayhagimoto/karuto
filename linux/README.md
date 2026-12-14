@@ -15,7 +15,11 @@ linux/target/release/karuto capture
 
 Build an Arch package with `makepkg -s` from `linux/`, or download the archive from the [Linux 0.2.0 release](https://github.com/rayhagimoto/karuto/releases/tag/linux-v0.2.0) and install it with `sudo pacman -U ./karuto-0.2.0-1-x86_64.pkg.tar.zst`. The package supplies the `karuto` command and a launcher entry. Desktop shortcuts can invoke `karuto capture`, `karuto previous-area` and `karuto stop`. Run `karuto --version` to check the installed version.
 
-To open the picker with **Ctrl+Shift+4**, choose the binding for the active Hyprland configuration. On Omarchy with Lua, add the following line to `~/.config/hypr/bindings.lua`.
+For a Homebrew installation from the Karuto tap, run `karuto update` to upgrade through Brew. Restart any open Karuto processes afterward. For Arch packages and source builds, update using the same method you installed with.
+
+Run `karuto configure --auto` from a terminal inside your Hyprland or GNOME Wayland session to set up **Ctrl+Shift+4**. This is an optional setup step after installation. On Hyprland, it adds the binding to the active Lua or hyprlang config and reloads it. If you use a custom config path or have both config formats, set `HYPRLAND_CONFIG` to the absolute path your session uses. On GNOME, it registers a custom shortcut in Settings. The GNOME capture overlay itself has not been verified.
+
+To set up the shortcut manually on Omarchy with Lua, add the following line to `~/.config/hypr/bindings.lua`.
 
 ```lua
 o.bind("CTRL + SHIFT + 4", "Karuto capture", "karuto capture")

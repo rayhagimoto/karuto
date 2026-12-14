@@ -6,7 +6,7 @@ use crate::model::RecordingQuality;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,8 @@ const HELP: &str = "Usage: karuto COMMAND [OPTIONS]
   shortcuts           Open the keyboard shortcut reference
   about               Open information about Karuto
   --version           Print the installed version
+  update              Upgrade a Homebrew installation
+  configure --auto    Set up the desktop shortcut for capture
   permissions         Report capture capabilities
   list displays       List connected displays and their bounds
   list windows        List visible windows and their bounds
@@ -68,6 +70,16 @@ pub fn run(args: Vec<String>) -> ExitCode {
 
 fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> {
     let value = match command {
+        "configure" => {
+            arguments(args == ["--auto"], "Usage: karuto configure --auto")?;
+            crate::configure::auto()?;
+            return Ok(None);
+        }
+        "update" => {
+            arguments(args.is_empty(), "Usage: karuto update")?;
+            update()?;
+            return Ok(None);
+        }
         "permissions" => {
             arguments(args.is_empty(), "Usage: karuto permissions")?;
             let screens = Desktop::discover().is_ok() && executable("grim");
@@ -119,6 +131,8 @@ fn help(args: &[String]) -> Result<Option<Value>> {
             "ocr" => format!("Usage: karuto ocr TARGET\n{TARGET_HELP}"),
             "list" => "Usage: karuto list displays | windows".into(),
             "permissions" => "Usage: karuto permissions\nReports compositor and tool availability without entering capture or prompting.".into(),
+            "update" => "Usage: karuto update\nUpgrades Karuto through Homebrew. For Arch packages or source builds, use the original installation method.".into(),
+            "configure" => "Usage: karuto configure --auto\nSets up Ctrl+Shift+4 to launch Karuto on Hyprland or GNOME Wayland. Run inside your desktop session.".into(),
             "capture" => "Usage: karuto capture [area|fullscreen|window|scrolling|record]".into(),
             "settings" | "shortcuts" | "about" | "tray" | "previous-area" | "restore-last" | "stop" => {
                 format!("Usage: karuto {command}")
@@ -129,6 +143,41 @@ fn help(args: &[String]) -> Result<Option<Value>> {
     };
     println!("{usage}");
     Ok(None)
+}
+
+fn update() -> Result<()> {
+    let executable = std::env::current_exe()?.canonicalize()?;
+    let keg = executable
+        .parent()
+        .filter(|dir| dir.ends_with("bin"))
+        .and_then(Path::parent)
+        .filter(|dir| dir.parent().is_some_and(|rack| rack.ends_with("Cellar/karuto")))
+        .context("This installation is not managed by the Karuto Homebrew tap. Update it using its original installation method.")?;
+
+    let receipt: Value = serde_json::from_slice(
+        &std::fs::read(keg.join("INSTALL_RECEIPT.json"))
+            .context("Read Homebrew install receipt")?,
+    )
+    .context("Parse Homebrew install receipt")?;
+    ensure!(
+        receipt["source"]["tap"].as_str() == Some("rayhagimoto/karuto"),
+        "This installation is from another Homebrew tap. Update it using that tap."
+    );
+
+    let prefix = keg.ancestors().nth(3).context("Find Homebrew prefix")?;
+    let brew = prefix.join("bin/brew");
+    let status = Command::new(&brew)
+        .arg("update")
+        .status()
+        .with_context(|| format!("Run {}", brew.display()))?;
+    ensure!(status.success(), "Homebrew update failed ({status})");
+
+    let status = Command::new(&brew)
+        .args(["upgrade", "--formula", "rayhagimoto/karuto/karuto"])
+        .status()
+        .with_context(|| format!("Run {}", brew.display()))?;
+    ensure!(status.success(), "Homebrew upgrade failed ({status})");
+    Ok(())
 }
 
 #[derive(Debug)]

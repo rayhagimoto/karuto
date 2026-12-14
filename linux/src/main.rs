@@ -1,6 +1,7 @@
 mod artwork;
 mod backend;
 mod cli;
+mod configure;
 mod model;
 mod tray;
 mod ui;
