@@ -83,3 +83,7 @@ scripts/karuto scroll-region --window 42 --point 640 480
 Queries the target application's accessibility tree for a scrollable ancestor under the point. The point and returned `bounds` use the same global AppKit coordinates as `--area`. Discover the current window ID and bounds with `list windows`. The point must lie in that window and on a connected display. Accessibility access is required; the command never requests it or scrolls the app.
 
 Returns `window`, `suggested`, `bounds` (an object or `null`), and `verified: false`. A suggestion is structural evidence, not proof that its pixels scroll together: Chrome may expose the outer page rather than an inner scrolling div, and some apps expose no usable pane. Use a returned rectangle as a candidate for `scroll --area`; motion verification runs during capture. A missing suggestion is a successful query with `suggested: false`, not a capture error.
+
+## Updating Karuto
+
+`karuto update` reports that permission-preserving updates are unavailable on macOS. The Homebrew formula signs each build ad hoc, so macOS may require new privacy grants after a Homebrew upgrade or local rebuild.

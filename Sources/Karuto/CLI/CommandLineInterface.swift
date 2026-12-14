@@ -12,6 +12,7 @@ enum KarutoCLI {
 
     Usage: karuto <command> [options]
       help [command]      Show command help
+      update              Check whether this installation supports in-place updates
       permissions         Report screen and microphone authorization as JSON
       list displays       List display IDs, bounds and scale as JSON
       list windows        List visible window IDs, titles, applications and bounds as JSON
@@ -80,6 +81,7 @@ enum KarutoCLI {
         Returns JSON with display or window IDs and global AppKit point bounds.
         Window names can be unavailable until screen recording access is granted.
         """
+        case "update": return "Usage: karuto update\nPermission-preserving updates are unavailable for current macOS builds."
         case "permissions": return "Usage: karuto permissions\nReports screen recording and microphone authorization without prompting."
         case nil: return help
         default: return ""
@@ -196,6 +198,14 @@ enum KarutoCLI {
                 let text = commandHelp(command)
                 guard !text.isEmpty else { throw Failure("Unknown command: \(command)") }
                 print(text); return 0
+            }
+            if command == "update" {
+                guard arguments.count == 1 else { throw Failure("Usage: karuto update") }
+                throw Failure(
+                    "Permission-preserving updates are unavailable for this macOS installation. "
+                        + "Ad-hoc builds can require new privacy grants after rebuilding.",
+                    code: 1
+                )
             }
             if command == "permissions" {
                 guard arguments.count == 1 else { throw Failure("Usage: karuto permissions") }
