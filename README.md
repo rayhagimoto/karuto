@@ -12,7 +12,14 @@ Karuto is a lightweight, local-first utility for screenshots, screen recording, 
 
 ### macOS
 
-Karuto targets **macOS 15 or later**. [Build Karuto from source](#build-and-set-up-on-macos). A Homebrew cask is planned for a signed, notarized release.
+Karuto targets **macOS 15 or later**. To build the macOS alpha with Homebrew, you need a Mac that can run the **macOS 27 SDK** toolchain. Xcode 27 requires Apple Silicon and macOS Tahoe 26.6 or later. With that toolchain selected, run:
+
+```sh
+brew install --formula rayhagimoto/karuto/karuto
+open "$(brew --prefix rayhagimoto/karuto/karuto)/libexec/Karuto.app"
+```
+
+Homebrew builds and signs the app ad hoc on your Mac. After an upgrade or rebuild, macOS may ask you to grant capture permissions again. See [build and setup](#build-and-set-up-on-macos) for manual build instructions and first-launch permissions.
 
 ### Linux (Wayland)
 
