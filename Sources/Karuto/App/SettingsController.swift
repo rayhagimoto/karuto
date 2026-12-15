@@ -127,6 +127,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let closingWindow = notification.object as? NSWindow, closingWindow === window else { return }
+        closingWindow.contentView?.resetHoverToolTips()
         keymapView?.cancelRecording()
         lastWindowFrame = closingWindow.frame
         // Rebuild Preferences on demand instead of retaining its glass surfaces,
@@ -341,6 +342,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         }
         let response = NSApp.runModal(for: panel)
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        panel.contentView?.resetHoverToolTips()
         panel.orderOut(nil)
         guard response == .OK else { return nil }
         let options = form.options
@@ -739,6 +741,7 @@ private final class RecordingOptionsForm: NSStackView {
 @MainActor
 private final class RecordingOptionsPanel: NSPanel {
     override func close() {
+        contentView?.resetHoverToolTips()
         if NSApp.modalWindow === self { NSApp.stopModal(withCode: .cancel) }
         super.close()
     }

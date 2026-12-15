@@ -75,7 +75,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             appMenuItem.submenu = appMenu; mainMenu.addItem(appMenuItem)
             NSApp.mainMenu = mainMenu
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-            item.button?.toolTip = "Karuto"
             let menu = NSMenu()
             add("Open Capture Toolbar", action: #selector(openCapture), command: .openCapture, to: menu)
             add("Capture Previous Area", action: #selector(previousCapture), command: .previousArea, to: menu)
@@ -114,7 +113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshKeymap()
             do { try keymap.start() }
             catch {
-                item.button?.toolTip = "Karuto · Keyboard shortcut unavailable. Choose another in Settings."
+                for item in actionItems[.keymap] ?? [] {
+                    item.subtitle = "Keyboard shortcut unavailable. Choose another in Settings."
+                }
             }
             let event = NSAppleEventManager.shared().currentAppleEvent
             let loginLaunch = event?.eventID == kAEOpenApplication
@@ -136,12 +137,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for (action, items) in actionItems {
             let binding = keymap.configuration.binding(for: action)
             for item in items {
+                if action == .keymap { item.subtitle = nil }
                 item.keyEquivalent = binding?.menuKeyEquivalent ?? ""
                 item.keyEquivalentModifierMask = binding?.modifierFlags ?? []
             }
         }
         let shortcut = keymap.configuration.binding(for: .openCapture)?.displayString
-        statusItem?.button?.toolTip = shortcut.map { "Karuto · \($0)" } ?? "Karuto · Open capture from this menu"
+        // A native status item tooltip can linger over other apps after hover ends.
+        statusItem?.button?.setAccessibilityHelp(shortcut.map { "Open capture with \($0)" } ?? "Open capture from this menu")
         coordinator?.refreshKeymap()
     }
 

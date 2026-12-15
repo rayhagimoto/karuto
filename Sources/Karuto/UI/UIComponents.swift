@@ -1,6 +1,25 @@
 import AppKit
 import SwiftUI
 
+extension NSView {
+    // AppKit can leave a tooltip onscreen when its window disappears under
+    // a stationary pointer. Reset tracking while the view is still attached.
+    func resetHoverToolTips() {
+        if let text = toolTip {
+            toolTip = nil
+            toolTip = text
+        }
+        if let control = self as? NSSegmentedControl {
+            for index in 0..<control.segmentCount {
+                guard let text = control.toolTip(forSegment: index) else { continue }
+                control.setToolTip(nil, forSegment: index)
+                control.setToolTip(text, forSegment: index)
+            }
+        }
+        for child in subviews { child.resetHoverToolTips() }
+    }
+}
+
 @MainActor
 final class CapturePanel: NSPanel {
     // Keep the five capture layers above ordinary windows and below native menus.
@@ -12,6 +31,16 @@ final class CapturePanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func orderOut(_ sender: Any?) {
+        contentView?.resetHoverToolTips()
+        super.orderOut(sender)
+    }
+
+    override func close() {
+        contentView?.resetHoverToolTips()
+        super.close()
+    }
 
     init(contentRect: NSRect, level: NSWindow.Level = .floating) {
         super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)

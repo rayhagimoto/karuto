@@ -4,6 +4,35 @@ import Testing
 
 @MainActor
 struct SessionControlsTests {
+    @Test func panelDismissalClearsTrackingBeforeDetachingAndPreservesHelp() throws {
+        final class TrackedView: NSView {
+            var clearedWhileAttached = false
+            override var toolTip: String? {
+                didSet {
+                    if toolTip == nil && window != nil { clearedWhileAttached = true }
+                }
+            }
+        }
+        _ = NSApplication.shared
+        for close in [false, true] {
+            let panel = CapturePanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 80))
+            let container = NSView()
+            panel.contentView?.addSubview(container)
+            let button = TrackedView()
+            button.toolTip = "Unmute microphone"
+            container.addSubview(button)
+            let alignment = NSSegmentedControl()
+            alignment.segmentCount = 2
+            alignment.setToolTip("Align left", forSegment: 0)
+            container.addSubview(alignment)
+            if close { panel.close() } else { panel.orderOut(nil) }
+            #expect(button.clearedWhileAttached)
+            #expect(button.toolTip == "Unmute microphone")
+            #expect(alignment.toolTip(forSegment: 0) == "Align left")
+            #expect(alignment.toolTip(forSegment: 1) == nil)
+        }
+    }
+
     @Test func recordingControlsToggleIndependentlyWithoutReplacingThePanel() throws {
         _ = NSApplication.shared
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))

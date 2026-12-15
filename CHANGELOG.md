@@ -4,6 +4,7 @@
 
 ## 0.4.0 Alpha 1 · 2026-12-14
 
+- Prevent tooltips from lingering over other apps when Karuto panels close. The capture shortcut remains visible in the menu bar menu.
 - Request screen recording, accessibility, or microphone access when opening its privacy settings from Setup.
 
 ## Linux 0.2.4 · 2026-12-14
