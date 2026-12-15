@@ -475,13 +475,16 @@ fn capture(command: &str, args: &[String]) -> Result<Value> {
                 }
                 scroll.finish(&output)?
             } else {
-                let mut scroll = AutomaticScroll::start(display, rect)?;
+                let mut driver = AutomaticScroll::start(rect)?;
+                let mut scroll = ScrollCapture::begin(display, rect)?;
                 loop {
                     ensure!(
                         Instant::now() < end,
                         "Automatic scrolling reached its time limit. Try a shorter page or use manual scrolling."
                     );
-                    if scroll.advance()?.is_none() {
+                    if driver.advance(&mut scroll).context(
+                        "Automatic scrolling paused. Retry with --manual --duration SECONDS",
+                    )? {
                         break;
                     }
                 }

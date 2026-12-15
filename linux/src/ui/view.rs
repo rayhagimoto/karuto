@@ -9,7 +9,7 @@ use crate::model::{
 };
 use rune::{Color, Cursor, Cx, El, Icon, Phase, SurfaceFit, TextStyle, col, el, icon, row, text};
 use std::time::Instant;
-use workflow::{Artifact, Destination};
+use workflow::{Artifact, Destination, ScrollStatus};
 
 pub(super) const STATUS_SIZE: (f32, f32) = (352.0, 280.0);
 const PREVIEW_PADDING: f32 = 16.0;
@@ -354,7 +354,6 @@ pub(super) fn render(surface: &Surface, _: &mut Cx<Surface>) -> El {
         root = root.child(at(dim, screen, screen));
         let size: (f32, f32) = match dialog {
             Dialog::Recording => (498.0, 370.0),
-            Dialog::Scrolling => (490.0, 240.0),
             Dialog::About => (380.0, 220.0),
             Dialog::Settings => (692.0, 760.0),
             _ => (692.0, 560.0),
@@ -372,7 +371,6 @@ pub(super) fn render(surface: &Surface, _: &mut Cx<Surface>) -> El {
             Dialog::Settings => settings::render(&session, false, &surface.settings_folder),
             Dialog::Shortcuts => settings::shortcuts(&session, &surface.settings_search),
             Dialog::Recording => recording_dialog(&session),
-            Dialog::Scrolling => scrolling_dialog(&session),
             Dialog::About => settings::about(&session),
         };
         let dialog_panel = if dialog == Dialog::Settings {
@@ -797,7 +795,11 @@ fn hint(session: &Session) -> Option<String> {
     } else if session.selection_rect().is_some()
         && (session.locked || session.selection.rect.is_some())
     {
-        "Enter to capture · Esc to clear"
+        if session.selection.region == Region::Scrolling {
+            "Keep pointer in pane · Enter to auto-scroll"
+        } else {
+            "Enter to capture · Esc to clear"
+        }
     } else {
         match session.selection.region {
             Region::Area
@@ -1517,34 +1519,6 @@ fn recording_dialog(session: &Session) -> El {
         )
 }
 
-fn scrolling_dialog(session: &Session) -> El {
-    let theme = session.theme;
-    let detail = if session.automatic_scroll_available {
-        "Automatic capture scrolls in small steps. Place the pointer in the selected pane when the countdown starts."
-    } else {
-        "Automatic scrolling requires Hyprland’s virtual pointer support."
-    };
-    let mut actions = row().w_full().justify_end().gap(7.0).child(text_button(
-        "Cancel",
-        theme,
-        Action::CloseDialog,
-        false,
-    ));
-    if session.automatic_scroll_available {
-        actions = actions.child(text_button(
-            "Automatic",
-            theme,
-            Action::StartScrolling(true),
-            false,
-        ));
-    }
-    col().w_full().h_full().padding(23.0).gap(13.0)
-        .child(label("Scrolling Capture", 23.0, 650.0, rgb(theme.foreground)))
-        .child(label("Scroll the selected pane slowly. Choose Finish once you have the content you want.", 13.0, 500.0, rgb(theme.foreground)).wrap())
-        .child(label(detail, 12.0, 450.0, rgb(theme.muted)).wrap())
-        .child(actions.child(text_button("Scroll Manually", theme, Action::StartScrolling(false), true)))
-}
-
 fn recording_status(
     theme: Theme,
     time: std::time::Duration,
@@ -1666,11 +1640,87 @@ fn status(session: &Session) -> El {
         if let Some(controls) = &active.recording {
             return recording_status(theme, active.time.elapsed(), controls);
         }
-        let detail = if active.height == 0 {
-            "Scroll the selected pane".into()
-        } else {
-            format!("{} px stitched", active.height)
+        if let ScrollStatus::Paused {
+            reason,
+            can_resume,
+            has_controls,
+        } = &active.scroll
+        {
+            let mut actions = row().w_full().justify_end().gap(7.0).child(text_button(
+                "Discard",
+                theme,
+                Action::Discard,
+                false,
+            ));
+            if active.can_finish() {
+                actions = actions.child(text_button(
+                    "Save Partial",
+                    theme,
+                    Action::Stop,
+                    !can_resume,
+                ));
+            }
+            let mut detail = if active.height == 0 {
+                "Return to the start of the pane before continuing.".to_owned()
+            } else if *can_resume {
+                format!(
+                    "{} px kept. Scroll back to the last captured rows, then down slowly.",
+                    active.height
+                )
+            } else {
+                format!("{} px ready to save.", active.height)
+            };
+            if *can_resume {
+                actions = actions.child(text_button(
+                    "Scroll Manually",
+                    theme,
+                    Action::ResumeManually,
+                    true,
+                ));
+                if !has_controls {
+                    detail.push_str(" Pause for 4 seconds to finish.");
+                }
+            }
+            return panel(
+                col()
+                    .key("scroll-paused")
+                    .w_full()
+                    .h_full()
+                    .hit()
+                    .padding(16.0)
+                    .gap(10.0)
+                    .child(label("Automatic scrolling paused", 16.0, 650.0, foreground))
+                    .child(label(reason, 13.0, 500.0, foreground).wrap())
+                    .child(label(detail, 12.0, 500.0, muted).wrap().grow(1.0))
+                    .child(actions),
+                theme,
+                12.0,
+            );
+        }
+        let title = match active.scroll {
+            ScrollStatus::Manual => "Scroll down slowly",
+            ScrollStatus::Reconnect => "Scroll back to reconnect",
+            _ => "Auto-scrolling",
         };
+        let detail = if active.height == 0 {
+            "Checking pane…".into()
+        } else {
+            format!("{} px", active.height)
+        };
+        let mut actions = row().w_full().justify_end().gap(7.0).child(text_button(
+            "Discard",
+            theme,
+            Action::Discard,
+            false,
+        ));
+        if active.can_finish() {
+            let finish = if active.scroll == ScrollStatus::Reconnect {
+                "Save Partial"
+            } else {
+                "Finish"
+            };
+            actions = actions.child(text_button(finish, theme, Action::Stop, true));
+        }
         let root = col()
             .key("capture-status")
             .w_full()
@@ -1688,18 +1738,11 @@ fn status(session: &Session) -> El {
                             .gap(7.0)
                             .items_center()
                             .child(el().size(7.0, 7.0).radius(4.0).fill(rgb(theme.accent)))
-                            .child(label("Scrolling capture", 14.0, 650.0, foreground)),
+                            .child(label(title, 14.0, 650.0, foreground)),
                     )
                     .child(label(detail, 11.5, 500.0, muted)),
             )
-            .child(
-                row()
-                    .w_full()
-                    .justify_end()
-                    .gap(7.0)
-                    .child(text_button("Discard", theme, Action::Discard, false))
-                    .child(text_button("Finish", theme, Action::Stop, true)),
-            );
+            .child(actions);
         return panel(root, theme, 12.0);
     }
     session.artifact.as_ref().map_or_else(

@@ -33,19 +33,51 @@ pub(super) struct Request {
     pub preferences: Preferences,
     pub marks: Vec<Mark>,
     pub recording: backend::RecordingOptions,
-    pub automatic_scroll: bool,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum ScrollStatus {
+    Automatic,
+    Paused {
+        reason: String,
+        can_resume: bool,
+        has_controls: bool,
+    },
+    Manual,
+    Reconnect,
 }
 
 pub(super) struct Active {
     pub area: Rect,
     pub time: Instant,
     pub height: u32,
+    pub scroll: ScrollStatus,
     pub recording: Option<Arc<RecordingControls>>,
     isolated_window: bool,
     stop: Arc<AtomicU8>,
 }
 
 impl Active {
+    pub fn can_resume(&self) -> bool {
+        matches!(
+            self.scroll,
+            ScrollStatus::Paused {
+                can_resume: true,
+                ..
+            }
+        )
+    }
+
+    pub fn can_finish(&self) -> bool {
+        self.recording.is_some() || self.height > 0
+    }
+
+    pub fn resume_manually(&mut self) {
+        if self.can_resume() {
+            self.scroll = ScrollStatus::Manual;
+        }
+    }
+
     pub fn stop(&self, discard: bool) {
         self.stop
             .store(if discard { 2 } else { 1 }, Ordering::Release);
@@ -229,7 +261,6 @@ pub(super) fn start_ocr(surface: Surface) {
                 preferences: session.selection.preferences.clone(),
                 marks: Vec::new(),
                 recording: session.recording.clone(),
-                automatic_scroll: false,
             });
         }
         let Some(request) = request else {
@@ -460,6 +491,7 @@ fn run_active(surface: &Surface, request: &Request) -> Result<Option<Artifact>> 
         area,
         time: Instant::now(),
         height: 0,
+        scroll: ScrollStatus::Automatic,
         recording: recording.as_ref().map(|(_, controls)| controls.clone()),
         isolated_window: matches!(&request.target, Target::Window(_)),
         stop: stop.clone(),
@@ -489,37 +521,10 @@ fn run_active(surface: &Surface, request: &Request) -> Result<Option<Artifact>> 
         let Target::Area(display, area) = &request.target else {
             bail!("Select a scrolling region");
         };
-        let deadline = Instant::now() + Duration::from_secs(120);
-        let result = if request.automatic_scroll {
-            let mut capture = backend::AutomaticScroll::start(display.clone(), *area)?;
-            while stop.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
-                control.receive(&stop);
-                if stop.load(Ordering::Acquire) != 0 {
-                    break;
-                }
-                let Some(height) = capture.advance()? else {
-                    break;
-                };
-                update_height(surface, height);
-            }
-            if stop.load(Ordering::Acquire) == 2 {
-                return Ok(None);
-            }
-            capture.finish(&path)?
-        } else {
-            let mut capture = backend::ScrollCapture::begin(display.clone(), *area)?;
-            while stop.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
-                control.receive(&stop);
-                if stop.load(Ordering::Acquire) != 0 {
-                    break;
-                }
-                update_height(surface, capture.sample()?);
-            }
-            if stop.load(Ordering::Acquire) == 2 {
-                return Ok(None);
-            }
-            capture.finish(&path)?
+        let Some(capture) = run_scroll(surface, display, *area, &control, &stop)? else {
+            return Ok(None);
         };
+        let result = capture.finish(&path)?;
         if request.preferences.auto_copy
             && let Ok(image) = read_png(&path)
         {
@@ -546,15 +551,117 @@ fn run_active(surface: &Surface, request: &Request) -> Result<Option<Artifact>> 
     Ok(Some(artifact))
 }
 
-fn update_height(surface: &Surface, height: u32) {
-    if height == 0 {
-        return;
+fn run_scroll(
+    surface: &Surface,
+    display: &Display,
+    area: backend::Rect,
+    control: &ControlSocket,
+    stop: &AtomicU8,
+) -> Result<Option<backend::ScrollCapture>> {
+    let started = Instant::now();
+    let mut capture = backend::ScrollCapture::begin(display.clone(), area)?;
+    // The wheel driver paces itself. Do not add the socket's 100 ms read
+    // timeout to every step. Poll it before each new input instead.
+    control.socket.set_nonblocking(true)?;
+    let automatic = (|| -> Result<()> {
+        let mut driver = backend::AutomaticScroll::start(area)?;
+        while stop.load(Ordering::Acquire) == 0 {
+            control.receive(stop);
+            if stop.load(Ordering::Acquire) != 0 {
+                break;
+            }
+            if started.elapsed() >= Duration::from_secs(110) {
+                bail!("Automatic scrolling reached its time limit.");
+            }
+            let done = driver.advance(&mut capture)?;
+            update_scroll(surface, capture.height, ScrollStatus::Automatic);
+            if done {
+                break;
+            }
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = automatic
+        && stop.load(Ordering::Acquire) == 0
+    {
+        // The driver and virtual pointer are gone. Pause frame collection so
+        // the recovery panel can safely overlap even a full-screen selection.
+        control.socket.set_nonblocking(false)?;
+        capture.interrupted = true;
+        let has_controls = control_space(&surface.session.lock().unwrap()).is_some();
+        update_scroll(
+            surface,
+            capture.height,
+            ScrollStatus::Paused {
+                reason: error.to_string(),
+                can_resume: !capture.reached_limit,
+                has_controls,
+            },
+        );
+        surface.show_status();
+        while stop.load(Ordering::Acquire) == 0 && started.elapsed() < Duration::from_secs(120) {
+            control.receive(stop);
+            if surface
+                .session
+                .lock()
+                .unwrap()
+                .status
+                .as_ref()
+                .is_some_and(|active| active.scroll == ScrollStatus::Manual)
+            {
+                break;
+            }
+        }
+        if stop.load(Ordering::Acquire) == 0 && started.elapsed() < Duration::from_secs(120) {
+            after_unmap(surface.hide_status(), || Ok(()))?;
+            if has_controls {
+                surface.show_status();
+            }
+            // A failed calibration is terminal inside the stitcher. Start
+            // fresh only if there are no verified rows to preserve.
+            if capture.height == 0 {
+                capture = backend::ScrollCapture::begin(display.clone(), area)?;
+            }
+            let mut last_growth = Instant::now();
+            while stop.load(Ordering::Acquire) == 0 && started.elapsed() < Duration::from_secs(120)
+            {
+                control.receive(stop);
+                if stop.load(Ordering::Acquire) != 0 {
+                    break;
+                }
+                let before = capture.height;
+                capture.sample()?;
+                if capture.reached_limit {
+                    break;
+                }
+                if capture.height > before {
+                    last_growth = Instant::now();
+                } else if !has_controls
+                    && capture.height > 0
+                    && last_growth.elapsed() >= Duration::from_secs(4)
+                {
+                    break;
+                }
+                let status = if capture.missed_overlap {
+                    ScrollStatus::Reconnect
+                } else {
+                    ScrollStatus::Manual
+                };
+                update_scroll(surface, capture.height, status);
+            }
+        }
     }
+    Ok((stop.load(Ordering::Acquire) != 2).then_some(capture))
+}
+
+fn update_scroll(surface: &Surface, height: u32, scroll: ScrollStatus) {
     let mut session = surface.session.lock().unwrap();
     if let Some(active) = &mut session.status
-        && active.height != height
+        && (active.height != height || active.scroll != scroll)
     {
         active.height = height;
+        active.scroll = scroll;
         drop(session);
         surface.redraw();
     }
@@ -688,10 +795,18 @@ fn recording_control_space(session: &Session, active: &Active) -> Option<(String
 }
 
 pub(super) fn status_placement(session: &Session) -> (String, f32, f32, f32, f32) {
-    if let Some((name, pos)) = control_space(session) {
+    let paused = session
+        .status
+        .as_ref()
+        .is_some_and(|active| matches!(active.scroll, ScrollStatus::Paused { .. }));
+    if !paused && let Some((name, pos)) = control_space(session) {
         return (name, pos.x, pos.y, pos.width, pos.height);
     }
-    let (width, height) = super::view::preview_size(session.artifact.as_ref());
+    let (width, height) = if paused {
+        (376.0, 204.0)
+    } else {
+        super::view::preview_size(session.artifact.as_ref())
+    };
     let name = session.toolbar_display.clone();
     let screen = session
         .desktop
@@ -1066,4 +1181,38 @@ pub fn stop_session() -> Result<()> {
         .send_to(b"stop", runtime_dir()?.join("capture-control.sock"))
         .context("No active Karuto recording or scrolling capture")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_input_only_follows_a_recoverable_pause() {
+        let mut active = Active {
+            area: Rect::new(0.0, 0.0, 320.0, 240.0),
+            time: Instant::now(),
+            height: 0,
+            scroll: ScrollStatus::Automatic,
+            recording: None,
+            isolated_window: false,
+            stop: Arc::new(AtomicU8::new(0)),
+        };
+        active.resume_manually();
+        assert!(active.scroll == ScrollStatus::Automatic);
+        assert!(!active.can_finish());
+        active.height = 360;
+        assert!(active.can_finish());
+        for can_resume in [false, true] {
+            active.scroll = ScrollStatus::Paused {
+                reason: "Stopped".into(),
+                can_resume,
+                has_controls: false,
+            };
+            active.resume_manually();
+            assert_eq!(active.scroll == ScrollStatus::Manual, can_resume);
+            assert!(active.can_finish());
+            assert_eq!(active.height, 360);
+        }
+    }
 }

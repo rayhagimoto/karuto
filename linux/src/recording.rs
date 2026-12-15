@@ -14,8 +14,7 @@ use std::time::{Duration, Instant};
 
 #[path = "recording_audio.rs"]
 mod audio;
-#[path = "recording_frames.rs"]
-mod capture;
+use super::capture;
 
 use audio::LiveAudio;
 pub use audio::RecordingControls;

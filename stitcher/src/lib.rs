@@ -458,6 +458,7 @@ pub struct Session {
     finished: bool,
     failed: bool,
     match_options: MatchOptions,
+    signature_region: Option<ContentRect>,
     rejected_overlap: bool,
 }
 
@@ -484,6 +485,7 @@ impl Session {
             finished: false,
             failed: false,
             match_options: MatchOptions::STRICT,
+            signature_region: None,
             rejected_overlap: false,
         })
     }
@@ -508,7 +510,12 @@ impl Session {
         if self.started.elapsed() >= MAX_DURATION {
             return Ok(self.progress(3));
         }
-        let signature = view.signature();
+        // Use the distinctive columns for displacement candidates, but
+        // verify pixels and write rows across the entire retained width.
+        let signature = match self.signature_region {
+            Some(rect) => rect.view(&view).signature(),
+            None => view.signature(),
+        };
         let (added, backfill) = match &self.previous {
             None => (height, false),
             Some(previous) => {

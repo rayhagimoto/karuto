@@ -1,4 +1,4 @@
-use super::{Desktop, Display, Rect, Target, Window};
+use super::{Desktop, Display, Rect, Target, Window, capture::WaylandFrames};
 use anyhow::{Context, Result, ensure};
 use karuto_stitcher::CalibratedSession;
 use std::fs;
@@ -19,10 +19,12 @@ pub struct ScrollCapture {
     session: CalibratedSession,
     _scratch: ScratchDirectory,
     target: Target,
-    missed_overlap: bool,
-    reached_limit: bool,
+    native: Option<WaylandFrames>,
+    pub height: u32,
+    pub missed_overlap: bool,
+    pub reached_limit: bool,
     excluded_tail: bool,
-    disposition: i32,
+    pub interrupted: bool,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -49,32 +51,57 @@ impl ScrollCapture {
                 && width * height * 4 <= MAX_SCROLL_FRAME_BYTES,
             "Choose a scrolling region between 16×32 and 4096×8192 pixels, with a maximum of 8 million pixels"
         );
+        let mut capture = Self::new(Target::Area(display, area))?;
+        capture.native = WaylandFrames::new(&capture.target).ok();
+        capture.sample()?;
+        Ok(capture)
+    }
+
+    fn new(target: Target) -> Result<Self> {
         let scratch = ScratchDirectory::new()?;
-        let session = CalibratedSession::new(&scratch.0).map_err(anyhow::Error::msg)?;
-        let mut capture = Self {
+        let mut session = CalibratedSession::new(&scratch.0).map_err(anyhow::Error::msg)?;
+        session.preserve_aligned_width();
+        Ok(Self {
             session,
             _scratch: scratch,
-            target: Target::Area(display, area),
+            target,
+            native: None,
+            height: 0,
             missed_overlap: false,
             reached_limit: false,
             excluded_tail: false,
-            disposition: 4,
-        };
-        capture.sample()?;
-        Ok(capture)
+            interrupted: false,
+        })
     }
 
     /// Supply another newly presented frame. A return of zero indicates the
     /// stitcher is still verifying the moving viewport.
     pub fn sample(&mut self) -> Result<u32> {
-        let mut image = self.target.screenshot(false)?;
+        let image = self.frame()?;
+        self.append(image)
+    }
+
+    fn frame(&mut self) -> Result<image::RgbaImage> {
+        // Reuse a region-sized screencopy buffer. Fractional scales, transforms
+        // and unsupported formats still use the normal screenshot path.
+        if let Some(frames) = &mut self.native
+            && let Ok(rgb) = frames.next(false)
+        {
+            Ok(image::DynamicImage::ImageRgb8(rgb).into_rgba8())
+        } else {
+            self.native = None;
+            self.target.screenshot(false)
+        }
+    }
+
+    fn append(&mut self, mut image: image::RgbaImage) -> Result<u32> {
         ensure!(
             image.as_raw().len() as u64 <= MAX_SCROLL_FRAME_BYTES,
             "The selected scrolling area exceeds the 32 MiB frame limit"
         );
         // The existing stitcher consumes BGRA and writes its rows without
         // multiple format conversions or a second retained frame.
-        for pixel in image.as_mut().chunks_exact_mut(4) {
+        for pixel in image.as_mut().as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
         let width = image.width() as usize;
@@ -83,9 +110,11 @@ impl ScrollCapture {
             .session
             .append(image.as_raw(), width, height, width * 4)
             .map_err(anyhow::Error::msg)?;
-        self.disposition = progress.disposition;
         match progress.disposition {
-            0 | 5 => self.missed_overlap = false,
+            0 | 5 => {
+                self.missed_overlap = false;
+                self.interrupted = false;
+            }
             2 => {
                 ensure!(
                     self.session.rect.is_some(),
@@ -102,11 +131,12 @@ impl ScrollCapture {
             self.excluded_tail = self.session.excluded_bottom_overlay
                 || (full_width && bottom > 4.max(image.height() / 32));
         }
-        Ok(if self.session.rect.is_some() {
+        self.height = if self.session.rect.is_some() {
             progress.height
         } else {
             0
-        })
+        };
+        Ok(self.height)
     }
 
     pub fn partial_reason(&self) -> Option<&'static str> {
@@ -116,6 +146,8 @@ impl ScrollCapture {
             Some("The capture reached its limit. Only the verified portion was saved.")
         } else if self.excluded_tail {
             Some("A fixed bottom band was excluded and may cover the end of the content.")
+        } else if self.interrupted {
+            Some("Automatic scrolling paused. Only the verified portion was saved.")
         } else {
             None
         }
@@ -165,85 +197,156 @@ pub fn automatic_scroll_available() -> bool {
     })
 }
 
+/// Input has a separate lifetime from the verified rows. Dropping this
+/// driver stops all wheel events without ending a recoverable capture.
 pub struct AutomaticScroll {
-    capture: ScrollCapture,
     input: ScrollPointer,
     area: Rect,
     window: Window,
-    height: u32,
-    stable_probes: u8,
-    reached_bottom: bool,
+    pacing: ScrollPacing,
 }
 
 impl AutomaticScroll {
-    pub fn start(display: Display, area: Rect) -> Result<Self> {
+    pub fn start(area: Rect) -> Result<Self> {
         ensure!(
             std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
-            "Automatic scrolling requires a compositor with a Hyprland window catalog. Use manual scrolling."
+            "Automatic scrolling requires Hyprland."
         );
         let window = scroll_window(area)?;
-        let input = ScrollPointer::connect()?;
-        let capture = ScrollCapture::begin(display, area)?;
         Ok(Self {
-            capture,
-            input,
+            input: ScrollPointer::connect()?,
             area,
             window,
-            height: 0,
-            stable_probes: 0,
-            reached_bottom: false,
+            pacing: ScrollPacing::default(),
         })
     }
 
-    /// One small wheel step followed by a paced sample. Returns `None` once
-    /// verified content stops moving after three probes.
-    pub fn advance(&mut self) -> Result<Option<u32>> {
-        if self.reached_bottom {
-            return Ok(None);
-        }
+    /// Send one checked wheel event. While waiting for a late render or a
+    /// rejected overlap, sample again *without* moving the pane any further.
+    /// Returns true only after repeated quiet probes on an extended capture.
+    pub fn advance(&mut self, capture: &mut ScrollCapture) -> Result<bool> {
         let target = scroll_window(self.area)?;
         ensure!(
             target.id == self.window.id && target.rect == self.window.rect,
-            "The scrolling window moved, closed or lost the pointer. Return to the original pane and use manual scrolling."
+            "The scrolling window moved, closed or lost the pointer."
         );
-
-        self.input.scroll_down()?;
-        thread::sleep(Duration::from_millis(300));
-        let height = self.capture.sample()?;
-        ensure!(
-            self.capture.disposition != 2 && self.capture.disposition != 3,
-            "Automatic scrolling could not preserve overlap. Retry with manual scrolling."
-        );
-        if height > self.height {
-            self.stable_probes = 0;
-            self.height = height;
-        } else if self.capture.disposition == 1 || self.capture.disposition == 4 {
-            self.stable_probes += 1;
-        } else {
-            self.stable_probes = 0;
+        let before = capture.height;
+        let steps = self.pacing.steps();
+        self.input.scroll_down(steps)?;
+        let sent = Instant::now();
+        thread::sleep(Duration::from_millis(if before == 0 { 120 } else { 60 }));
+        loop {
+            let frame = capture.frame()?;
+            // A compositor can present a flat fill during a redraw. It has
+            // no alignment evidence and must not consume a calibration slot.
+            if waiting_for_redraw(&frame) {
+                ensure!(
+                    sent.elapsed() < Duration::from_millis(600),
+                    "The pane is blank."
+                );
+            } else {
+                capture.append(frame)?;
+                if self
+                    .pacing
+                    .observe(capture, before, steps, sent.elapsed())?
+                {
+                    return Ok(self.pacing.at_bottom());
+                }
+            }
+            thread::sleep(Duration::from_millis(40));
         }
+    }
+}
 
-        if self.stable_probes >= if self.height > 0 { 3 } else { 6 } {
-            ensure!(
-                self.height > 0,
-                "No scrolling movement could be verified. Place the pointer inside the pane or use manual scrolling."
-            );
-            ensure!(
-                self.capture.partial_reason().is_none(),
-                "The final scrolling content could not be verified. Use manual scrolling to save the verified portion."
-            );
-            self.reached_bottom = true;
-            return Ok(None);
+/// A software cursor can remain visible over an otherwise empty frame.
+/// Require detail in more than one small patch before using it as evidence.
+fn waiting_for_redraw(frame: &image::RgbaImage) -> bool {
+    let (width, height) = frame.dimensions();
+    let background = frame.get_pixel(width / 8, height / 8);
+    (0..height)
+        .step_by((height / 128).max(1) as usize)
+        .filter(|&y| {
+            (0..width)
+                .step_by((width / 128).max(1) as usize)
+                .any(|x| frame.get_pixel(x, y) != background)
+        })
+        .nth(4)
+        .is_none()
+}
+
+#[derive(Default)]
+struct ScrollPacing {
+    // Wheel notches have application-specific pixel sizes. Learn a conservative
+    // bound only from verified movement, never from a duplicate or a short tail.
+    max_per_step: u32,
+    viewport: u32,
+    quiet_probes: u8,
+}
+
+impl ScrollPacing {
+    fn steps(&self) -> u32 {
+        if self.max_per_step == 0 || self.quiet_probes > 0 {
+            return 1;
         }
-        Ok(Some(self.height))
+        (self.viewport / 3 / self.max_per_step).clamp(1, 3)
     }
 
-    pub fn finish(self, destination: &Path) -> Result<ScrollResult> {
+    fn at_bottom(&self) -> bool {
+        self.viewport > 0 && self.quiet_probes >= 3
+    }
+
+    /// True when this wheel event is resolved. A transient duplicate after
+    /// a rejection is not a recovery. Only the stitcher can confirm one.
+    fn observe(
+        &mut self,
+        capture: &ScrollCapture,
+        before: u32,
+        steps: u32,
+        elapsed: Duration,
+    ) -> Result<bool> {
         ensure!(
-            self.reached_bottom,
-            "Automatic scrolling has not reached a verified stopping point"
+            !capture.reached_limit,
+            "The scrolling capture reached its limit."
         );
-        self.capture.finish(destination)
+        if capture.missed_overlap {
+            ensure!(
+                elapsed < Duration::from_millis(600),
+                "Could not verify overlap with the last captured rows."
+            );
+            return Ok(false);
+        }
+        if let Some(rect) = capture.session.rect {
+            if capture.height > before {
+                self.viewport = rect.height;
+                if before > 0 {
+                    self.max_per_step = self
+                        .max_per_step
+                        .max((capture.height - before).div_ceil(steps));
+                }
+                self.quiet_probes = 0;
+                return Ok(true);
+            }
+            // At least 900 ms without growth across three independent events.
+            if elapsed < Duration::from_millis(300) {
+                return Ok(false);
+            }
+            self.quiet_probes += 1;
+            if self.at_bottom() {
+                ensure!(
+                    !capture.excluded_tail,
+                    "A fixed bottom band may hide the end of the content."
+                );
+            }
+        } else {
+            // Calibration needs three distinct movements. Duplicate frames
+            // are ignored by the stitcher and cannot prove the end.
+            self.quiet_probes += 1;
+            ensure!(
+                self.quiet_probes < 6,
+                "Could not verify scrolling in the selected pane."
+            );
+        }
+        Ok(true)
     }
 }
 
@@ -258,7 +361,7 @@ fn scroll_window(area: Rect) -> Result<Window> {
         .windows
         .into_iter()
         .find(|window| window.rect.contains_point(x, y))
-        .context("No capturable window is under the pointer; use manual scrolling")
+        .context("No capturable window is under the pointer.")
 }
 
 struct ScrollPointer {
@@ -273,9 +376,9 @@ impl ScrollPointer {
             Connection::connect_to_env().context("Could not connect to the Wayland compositor")?;
         let (globals, mut queue) = registry_queue_init::<PointerDispatch>(&connection)?;
         let handle = queue.handle();
-        let manager: ZwlrVirtualPointerManagerV1 = globals.bind(&handle, 1..=2, ()).context(
-            "The compositor did not grant virtual pointer access. Retry with manual scrolling.",
-        )?;
+        let manager: ZwlrVirtualPointerManagerV1 = globals
+            .bind(&handle, 1..=2, ())
+            .context("The compositor did not grant virtual pointer access.")?;
         let pointer = manager.create_virtual_pointer(None, &handle, ());
         queue.roundtrip(&mut PointerDispatch)?;
         Ok(Self {
@@ -285,11 +388,15 @@ impl ScrollPointer {
         })
     }
 
-    fn scroll_down(&self) -> Result<()> {
+    fn scroll_down(&self, steps: u32) -> Result<()> {
         let time = self.started.elapsed().as_millis() as u32;
         self.pointer.axis_source(wl_pointer::AxisSource::Wheel);
-        self.pointer
-            .axis_discrete(time, wl_pointer::Axis::VerticalScroll, 15.0, 1);
+        self.pointer.axis_discrete(
+            time,
+            wl_pointer::Axis::VerticalScroll,
+            15.0 * f64::from(steps),
+            steps as i32,
+        );
         self.pointer.frame();
         self.connection
             .flush()
@@ -346,5 +453,141 @@ impl ScratchDirectory {
 impl Drop for ScratchDirectory {
     fn drop(&mut self) {
         let _ = fs::remove_dir(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgba, RgbaImage};
+
+    // Fixed cells and line spacing, distinct glyphs per line, a wide empty
+    // right margin. No compositor, fonts or real terminal contents required.
+    fn terminal(offset: u32, height: u32) -> RgbaImage {
+        RgbaImage::from_fn(320, height, |x, y| {
+            let y = y + offset;
+            let cell = (y / 12 * 37 + x / 8).wrapping_mul(0x9e3779b9);
+            let bit = (y % 12 * 5 + x % 8) % 32;
+            let ink = x < 208 && x % 8 < 6 && y % 12 < 9 && cell & (1 << bit) != 0;
+            if ink {
+                Rgba([210, 220, 235, 255])
+            } else {
+                Rgba([25, 24, 27, 255])
+            }
+        })
+    }
+
+    fn session() -> ScrollCapture {
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            width: 320,
+            height: 240,
+        };
+        let display = Display {
+            name: "test".into(),
+            rect,
+            scale: 1.0,
+        };
+        let mut capture = ScrollCapture::new(Target::Area(display, rect)).unwrap();
+        for start in [0, 24, 48, 72] {
+            capture.append(terminal(start, 240)).unwrap();
+        }
+        assert_eq!(capture.height, 312);
+        capture
+    }
+
+    fn check_output(capture: ScrollCapture, expected_height: u32, partial: bool) {
+        let dir = ScratchDirectory::new().unwrap();
+        let path = dir.0.join("test.png");
+        let result = capture.finish(&path).unwrap();
+        assert_eq!((result.height, result.partial), (expected_height, partial));
+        let image = image::open(&path).unwrap().into_rgba8();
+        assert!(image == terminal(0, expected_height));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn late_render_reconnects_before_sending_another_wheel_event() {
+        let mut capture = session();
+        let mut pacing = ScrollPacing::default();
+        let before = capture.height;
+        capture.append(terminal(900, 240)).unwrap();
+        assert!(capture.missed_overlap);
+        assert!(
+            !pacing
+                .observe(&capture, before, 1, Duration::from_millis(120))
+                .unwrap()
+        );
+        capture.append(terminal(96, 240)).unwrap();
+        assert!(
+            pacing
+                .observe(&capture, before, 1, Duration::from_millis(190))
+                .unwrap()
+        );
+        assert_eq!(pacing.steps(), 3);
+        check_output(capture, 336, false);
+    }
+
+    #[test]
+    fn unresolved_gap_preserves_a_partial_or_resumes_at_last_verified_rows() {
+        for resume in [false, true] {
+            let mut capture = session();
+            let mut pacing = ScrollPacing::default();
+            capture.append(terminal(900, 240)).unwrap();
+            assert!(
+                pacing
+                    .observe(&capture, 312, 1, Duration::from_millis(650))
+                    .is_err()
+            );
+            capture.interrupted = true;
+            if resume {
+                capture.append(terminal(72, 240)).unwrap();
+                assert!(capture.partial_reason().is_none());
+                capture.append(terminal(108, 240)).unwrap();
+                check_output(capture, 348, false);
+            } else {
+                check_output(capture, 312, true);
+            }
+        }
+    }
+
+    #[test]
+    fn bottom_needs_multiple_quiet_probes_after_verified_growth() {
+        let mut capture = session();
+        let mut pacing = ScrollPacing::default();
+        let wait = Duration::from_millis(300);
+        capture.append(terminal(96, 240)).unwrap();
+        assert!(pacing.observe(&capture, 312, 1, wait).unwrap());
+        assert_eq!(pacing.steps(), 3);
+        for probe in 1..=3 {
+            capture.append(terminal(96, 240)).unwrap();
+            assert!(
+                !pacing
+                    .observe(&capture, 336, pacing.steps(), Duration::from_millis(100))
+                    .unwrap()
+            );
+            assert!(pacing.observe(&capture, 336, pacing.steps(), wait).unwrap());
+            assert_eq!(pacing.steps(), 1);
+            assert_eq!(pacing.at_bottom(), probe == 3);
+        }
+        check_output(capture, 336, false);
+    }
+
+    #[test]
+    fn calibration_stalls_and_capture_limits_are_not_a_verified_bottom() {
+        let mut capture = session();
+        let mut pacing = ScrollPacing::default();
+        capture.reached_limit = true;
+        let wait = Duration::from_millis(300);
+        assert!(pacing.observe(&capture, 312, 1, wait).is_err());
+        check_output(capture, 312, true);
+
+        let mut capture = ScrollCapture::new(session().target).unwrap();
+        for probe in 1..=6 {
+            capture.append(terminal(0, 240)).unwrap();
+            assert_eq!(pacing.observe(&capture, 0, 1, wait).is_err(), probe == 6);
+            assert!(!pacing.at_bottom());
+        }
     }
 }

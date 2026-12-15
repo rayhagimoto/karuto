@@ -46,7 +46,6 @@ enum Dialog {
     Settings,
     Shortcuts,
     Recording,
-    Scrolling,
     About,
 }
 
@@ -90,7 +89,7 @@ enum Action {
     RecordMic,
     RecordAudio,
     StartRecording,
-    StartScrolling(bool),
+    ResumeManually,
     Dimensions(usize),
     CopyOcrSelection,
     FormatText(TextFormat),
@@ -173,7 +172,6 @@ struct Session {
     status: Option<Active>,
     artifact: Option<Artifact>,
     recording: backend::RecordingOptions,
-    automatic_scroll_available: bool,
     ocr: Option<workflow::Ocr>,
     record_available: bool,
     ocr_available: bool,
@@ -508,6 +506,21 @@ impl Surface {
         }
     }
 
+    fn hide_status(&self) -> HiddenPickers {
+        let (acknowledge, acknowledgements) = mpsc::channel();
+        let handles = self.handles.lock().unwrap();
+        if let Some(status) = &handles.status {
+            status.after_hidden(move |_, _| {
+                let _ = acknowledge.send(());
+            });
+            status.hide();
+        }
+        HiddenPickers {
+            expected: usize::from(handles.status.is_some()),
+            acknowledgements,
+        }
+    }
+
     fn show_status(&self) {
         let (name, x, y, width, height) = workflow::status_placement(&self.session.lock().unwrap());
         let target = self
@@ -564,7 +577,6 @@ impl Session {
             _ => (),
         }
         let saved_recording = selection.preferences.recording;
-        let automatic_scroll_available = desktop.is_some() && backend::automatic_scroll_available();
         let mut session = Self {
             selection,
             persisted_preferences,
@@ -602,7 +614,6 @@ impl Session {
                 system_audio: saved_recording.system_audio,
                 ..Default::default()
             },
-            automatic_scroll_available,
             ocr: None,
             record_available: workflow::has_command("ffmpeg"),
             ocr_available: workflow::has_command("tesseract"),
@@ -776,7 +787,6 @@ impl Session {
             preferences: self.selection.preferences.clone(),
             marks: self.selection.editor.marks.clone(),
             recording: self.recording.clone(),
-            automatic_scroll: false,
         })
     }
 
@@ -1172,8 +1182,6 @@ fn act(surface: &mut Surface, action: Action, tx: &mut Tx) {
                             return;
                         }
                         session.dialog = Some(Dialog::Recording);
-                    } else if request.region == Region::Scrolling {
-                        session.dialog = Some(Dialog::Scrolling);
                     } else {
                         drop(session);
                         begin_capture(surface, request, tx);
@@ -1192,16 +1200,9 @@ fn act(surface: &mut Surface, action: Action, tx: &mut Tx) {
                 return;
             }
         }
-        Action::StartScrolling(automatic) => {
-            session.dialog = None;
-            if let Some(mut request) = session.make_request(Destination::Default) {
-                request.automatic_scroll = automatic;
-                if automatic {
-                    request.delay = request.delay.max(3);
-                }
-                drop(session);
-                begin_capture(surface, request, tx);
-                return;
+        Action::ResumeManually => {
+            if let Some(active) = &mut session.status {
+                active.resume_manually();
             }
         }
         Action::CopyOcrSelection => {
@@ -1390,7 +1391,10 @@ fn key(surface: &mut Surface, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if surface.role == Role::Status {
         let command = match event.key {
-            Key::Enter if session.status.is_some() => Action::Stop,
+            Key::Enter if session.status.as_ref().is_some_and(Active::can_resume) => {
+                Action::ResumeManually
+            }
+            Key::Enter if session.status.as_ref().is_some_and(Active::can_finish) => Action::Stop,
             Key::Escape if session.status.is_some() => Action::Discard,
             Key::Escape => Action::Dismiss,
             _ if event.is_command('c') => Action::CopyResult,
@@ -1422,9 +1426,6 @@ fn key(surface: &mut Surface, event: &KeyEvent, tx: &mut Tx) -> bool {
         let action = match event.key {
             Key::Escape => Action::CloseDialog,
             Key::Enter if session.dialog == Some(Dialog::Recording) => Action::StartRecording,
-            Key::Enter if session.dialog == Some(Dialog::Scrolling) => {
-                Action::StartScrolling(false)
-            }
             _ if is_shortcuts_key(event, tx) => Action::Dialog(Dialog::Shortcuts),
             _ if event.is_command(',') => Action::Dialog(Dialog::Settings),
             _ => return false,

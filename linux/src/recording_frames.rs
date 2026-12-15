@@ -1,4 +1,4 @@
-use super::super::{MAX_FRAME_BYTES, Rect, Target};
+use super::{MAX_FRAME_BYTES, Rect, Target};
 use anyhow::{Context, Result, bail, ensure};
 use image::RgbImage;
 use memmap2::Mmap;

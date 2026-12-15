@@ -11,6 +11,8 @@ use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ImageEncoder, ImageFormat, ImageReader, Limits, RgbaImage};
 use serde::Deserialize;
 
+#[path = "recording_frames.rs"]
+mod capture;
 #[path = "ocr.rs"]
 mod ocr;
 #[path = "recording.rs"]

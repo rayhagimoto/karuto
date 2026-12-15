@@ -18,7 +18,7 @@ impl ContentRect {
             && self.y as usize + self.height as usize <= height
     }
 
-    fn view<'a>(&self, frame: &'a FrameView<'a>) -> FrameView<'a> {
+    pub(super) fn view<'a>(&self, frame: &'a FrameView<'a>) -> FrameView<'a> {
         let offset = self.y as usize * frame.stride + self.x as usize * 4;
         FrameView {
             bytes: &frame.bytes[offset..],
@@ -36,6 +36,7 @@ pub struct CalibratedSession {
     pub rect: Option<ContentRect>,
     pub excluded_bottom_overlay: bool,
     hint: Option<ContentRect>,
+    preserve_aligned_width: bool,
     rejected: bool,
     retried_initial_motion: bool,
 }
@@ -48,6 +49,7 @@ impl CalibratedSession {
             rect: None,
             excluded_bottom_overlay: false,
             hint: None,
+            preserve_aligned_width: false,
             rejected: false,
             retried_initial_motion: false,
         })
@@ -58,6 +60,13 @@ impl CalibratedSession {
         }
         self.hint = Some(rect);
         true
+    }
+
+    /// A manually selected terminal can contain a repeating prefix that
+    /// looks like a fixed sidebar. Preserve the selection width if the full
+    /// overlap agrees, including the apparently stationary columns.
+    pub fn preserve_aligned_width(&mut self) {
+        self.preserve_aligned_width = true;
     }
 
     fn pending(&self, disposition: i32) -> Progress {
@@ -119,6 +128,19 @@ impl CalibratedSession {
             self.samples.clear();
             self.rejected = true;
             return Ok(self.pending(2));
+        };
+        let rect = if self.preserve_aligned_width
+            && rect.width < width as u32
+            && sides_align(&self.samples, rect)
+        {
+            self.inner.signature_region = Some(ContentRect { y: 0, ..rect });
+            ContentRect {
+                x: 0,
+                width: width as u32,
+                ..rect
+            }
+        } else {
+            rect
         };
         // Replay all retained samples through the same matcher before publishing
         // a verified crop. Every sample contributes its actual new rows.
@@ -376,6 +398,43 @@ fn pair_displacement(pair: &[Frame], rect: ContentRect, options: MatchOptions) -
     let b = rect.view(&b_raw);
     let previous = Frame::from_view(&a, a.signature());
     displacement(&previous, &b, &b.signature(), options)
+}
+
+/// Some compositors include a software cursor even when cursor capture
+/// is off. Allow tiny differences (at most 0.1%, capped at 1024 pixels),
+/// but reject a real sidebar or a pane moving by a different amount.
+fn sides_align(samples: &[Frame], rect: ContentRect) -> bool {
+    let full = ContentRect {
+        x: 0,
+        width: samples[0].width as u32,
+        ..rect
+    };
+    samples.windows(2).all(|pair| {
+        let Some(shift) = pair_displacement(pair, rect, MatchOptions::STRICT) else {
+            return false;
+        };
+        let first = pair[0].view();
+        let second = pair[1].view();
+        let a = full.view(&first);
+        let b = full.view(&second);
+        if !pixel_match(&a, &b, shift, false) {
+            return false;
+        }
+        let overlap = a.height - shift;
+        let budget = (a.width * overlap / 1000).min(1024);
+        (0..overlap)
+            .filter(|&y| a.row(y + shift) != b.row(y))
+            .flat_map(|y| {
+                a.row(y + shift)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(b.row(y).as_chunks::<4>().0)
+            })
+            .filter(|(old, new)| old != new)
+            .nth(budget)
+            .is_none()
+    })
 }
 
 fn verifies(samples: &[Frame], rect: ContentRect, options: MatchOptions) -> bool {

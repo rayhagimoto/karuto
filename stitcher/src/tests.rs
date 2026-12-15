@@ -983,3 +983,33 @@ fn calibrated_content_votes_allow_pixels_unchanged_in_one_moving_pair() {
     let progress = session.finish(&output).unwrap();
     assert_eq!((progress.width, progress.height), (176, 172));
 }
+
+#[test]
+fn repeated_terminal_prefix_is_not_cropped_as_a_fixed_sidebar() {
+    let (width, height, stride) = (640, 240, 640 * 4);
+    let mut document = [20, 20, 20, 255].repeat(width * 384);
+    for y in 0..384 {
+        if y % 12 >= 9 {
+            continue;
+        }
+        let start = y * stride;
+        // Prefixes repeat every three lines. Three-line wheel steps leave
+        // them looking stationary while the build identifiers still move.
+        document[start..start + 260 * 4].copy_from_slice(&pixels(260, 1, y % 36, 0));
+        document[start + 300 * 4..start + 382 * 4].copy_from_slice(&pixels(82, 1, y, 0));
+    }
+
+    let dir = TestDirectory::new();
+    let mut session = CalibratedSession::new(&dir.0).unwrap();
+    session.preserve_aligned_width();
+    for start in [0, 36, 72, 108, 144] {
+        session
+            .append(&document[start * stride..], width, height, stride)
+            .unwrap();
+    }
+    let output = dir.0.join("terminal.png");
+    session.finish(&output).unwrap();
+    let (w, h, actual) = decode_png(&output);
+    assert_eq!((w, h), (width, 384));
+    assert!(actual == document);
+}
