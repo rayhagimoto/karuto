@@ -23,7 +23,6 @@ pub struct ScrollCapture {
     pub height: u32,
     pub missed_overlap: bool,
     pub reached_limit: bool,
-    excluded_tail: bool,
     pub interrupted: bool,
 }
 
@@ -69,7 +68,6 @@ impl ScrollCapture {
             height: 0,
             missed_overlap: false,
             reached_limit: false,
-            excluded_tail: false,
             interrupted: false,
         })
     }
@@ -125,12 +123,6 @@ impl ScrollCapture {
             3 => self.reached_limit = true,
             _ => {}
         }
-        if let Some(content) = self.session.rect {
-            let full_width = content.width >= image.width().saturating_sub(4) && content.y <= 2;
-            let bottom = image.height().saturating_sub(content.y + content.height);
-            self.excluded_tail = self.session.excluded_bottom_overlay
-                || (full_width && bottom > 4.max(image.height() / 32));
-        }
         self.height = if self.session.rect.is_some() {
             progress.height
         } else {
@@ -144,8 +136,8 @@ impl ScrollCapture {
             Some("The overlap could not be verified. Only the verified portion was saved.")
         } else if self.reached_limit {
             Some("The capture reached its limit. Only the verified portion was saved.")
-        } else if self.excluded_tail {
-            Some("A fixed bottom band was excluded and may cover the end of the content.")
+        } else if self.session.excluded_bottom_overlay {
+            Some("A floating control may cover the end of the scrolling content.")
         } else if self.interrupted {
             Some("Automatic scrolling paused. Only the verified portion was saved.")
         } else {
@@ -332,9 +324,11 @@ impl ScrollPacing {
             }
             self.quiet_probes += 1;
             if self.at_bottom() {
+                // A footer outside the calibrated pane is expected. A floating
+                // overlay inside it may still conceal the final moving rows.
                 ensure!(
-                    !capture.excluded_tail,
-                    "A fixed bottom band may hide the end of the content."
+                    !capture.session.excluded_bottom_overlay,
+                    "A floating control may cover the end of the scrolling content."
                 );
             }
         } else {
@@ -572,6 +566,40 @@ mod tests {
             assert_eq!(pacing.at_bottom(), probe == 3);
         }
         check_output(capture, 336, false);
+    }
+
+    #[test]
+    fn fixed_footer_outside_the_moving_pane_does_not_prevent_completion() {
+        let mut capture = ScrollCapture::new(session().target).unwrap();
+        let frame = |offset| {
+            let content = terminal(offset, 192);
+            RgbaImage::from_fn(320, 240, |x, y| {
+                if y < 192 {
+                    *content.get_pixel(x, y)
+                } else if y == 192 || (y > 211 && y < 221 && (16..130).contains(&x)) {
+                    Rgba([190, 180, 200, 255])
+                } else {
+                    Rgba([43, 48, 58, 255])
+                }
+            })
+        };
+        let mut pacing = ScrollPacing::default();
+        let wait = Duration::from_millis(300);
+        for offset in [0, 24, 48, 72, 96] {
+            let before = capture.height;
+            capture.append(frame(offset)).unwrap();
+            pacing.observe(&capture, before, 1, wait).unwrap();
+        }
+        let rect = capture.session.rect.unwrap();
+        assert_eq!((rect.width, rect.height), (320, 192));
+        assert!(!capture.session.excluded_bottom_overlay);
+        for _ in 0..3 {
+            let before = capture.height;
+            capture.append(frame(96)).unwrap();
+            assert!(pacing.observe(&capture, before, 1, wait).unwrap());
+        }
+        assert!(pacing.at_bottom());
+        check_output(capture, 288, false);
     }
 
     #[test]
