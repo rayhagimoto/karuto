@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## Linux 0.2.4 · 2026-12-14
+
+- A fixed footer outside the scrolling pane no longer causes a finished capture to be marked partial.
+
 ## Linux 0.2.3 · 2026-12-14
 
 - Press Enter on a scrolling selection to start automatic capture without choosing a scrolling mode first.
