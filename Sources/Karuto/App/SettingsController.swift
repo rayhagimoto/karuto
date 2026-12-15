@@ -444,8 +444,10 @@ private final class SetupSettingsForm: NSStackView {
             permissionLabels[permission] = status
             let open = ClosureButton(title: "Open Settings…") { [weak self] in
                 guard let self else { return }
-                do { try self.support.openSettings(for: permission) }
-                catch { self.showError(error.localizedDescription) }
+                Task {
+                    do { try await self.support.requestAndOpenSettings(for: permission) }
+                    catch { self.showError(error.localizedDescription) }
+                }
             }
             open.setAccessibilityLabel("Open \(permission.title) settings")
             styleSettingsButton(open)

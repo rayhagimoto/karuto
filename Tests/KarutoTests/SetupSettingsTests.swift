@@ -25,7 +25,7 @@ struct SetupSettingsTests {
         #expect(support.screenRequests == 0)
     }
 
-    @Test func onboardingRequestsOnlyTheCurrentPermissionAndResumesAfterReopen() throws {
+    @Test func onboardingRequestsOnlyTheCurrentPermissionAndResumesAfterReopen() async throws {
         _ = NSApplication.shared
         let suite = "KarutoTests." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -54,6 +54,7 @@ struct SetupSettingsTests {
         reopenedWindow.title = "Resumed setup fixture"
         defer { if reopenedWindow.isVisible { reopenedWindow.close() } }
         try click("Open System Settings…", in: try #require(reopenedWindow.contentView))
+        await Task.yield()
         #expect(support.openedURLs == [SetupPermission.screenRecording.settingsURL])
         support.screen = .allowed
         first.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: reopenedWindow))
@@ -76,8 +77,10 @@ struct SetupSettingsTests {
         #expect(!reopenedWindow.isVisible)
     }
 
-    @Test func setupShowsCurrentAccessAndOpensTheCorrectSystemPages() throws {
+    @Test func setupShowsCurrentAccessAndOpensTheCorrectSystemPages() async throws {
         let support = SetupSupportProbe()
+        support.screen = .notEnabled
+        support.accessibility = .notEnabled
         let (controller, window, root) = try fixture(support: support)
         defer { controller.close() }
         root.layoutSubtreeIfNeeded()
@@ -91,6 +94,10 @@ struct SetupSettingsTests {
             #expect(button.frame.width >= 120)
             _ = button.sendAction(button.action, to: button.target)
         }
+        await Task.yield()
+        #expect(support.screenRequests == 1)
+        #expect(support.accessibilityRequests == 1)
+        #expect(support.microphoneRequests == 1)
         #expect(support.openedURLs.map(\.absoluteString) == [
             "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
             "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
@@ -193,8 +200,11 @@ private final class SetupSupportProbe: SetupSupporting {
     var openedURLs: [URL] = []
     var loginPagesOpened = 0
     var screenRequests = 0
+    var accessibilityRequests = 0
+    var microphoneRequests = 0
     func requestScreenRecording() { screenRequests += 1 }
-    func requestMicrophone() async {}
+    func requestAccessibility() { accessibilityRequests += 1 }
+    func requestMicrophone() async { microphoneRequests += 1 }
     func authorization(for permission: SetupPermission) -> SetupAuthorization {
         switch permission {
         case .screenRecording: screen

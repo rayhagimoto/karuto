@@ -318,8 +318,10 @@ final class FirstLaunchSetup: NSObject, NSWindowDelegate {
     }
 
     private func openSettings(for permission: SetupPermission) {
-        do { try support.openSettings(for: permission) }
-        catch { message?.stringValue = error.localizedDescription }
+        Task {
+            do { try await support.requestAndOpenSettings(for: permission) }
+            catch { message?.stringValue = error.localizedDescription }
+        }
     }
 
     private func requestMicrophone() {

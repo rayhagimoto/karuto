@@ -1,6 +1,6 @@
 import AppKit
 import AVFoundation
-import ApplicationServices
+@preconcurrency import ApplicationServices
 import ServiceManagement
 
 enum SetupPermission: CaseIterable, Hashable {
@@ -49,11 +49,26 @@ enum SetupAuthorization: Equatable {
 protocol SetupSupporting: AnyObject {
     func authorization(for permission: SetupPermission) -> SetupAuthorization
     func requestScreenRecording()
+    func requestAccessibility()
     func requestMicrophone() async
     var loginStatus: SMAppService.Status { get }
     func setLaunchAtLogin(_ enabled: Bool) async throws
     func openSettings(for permission: SetupPermission) throws
     func openLoginItems()
+}
+
+extension SetupSupporting {
+    func requestAndOpenSettings(for permission: SetupPermission) async throws {
+        switch permission {
+        case .screenRecording:
+            if authorization(for: permission) != .allowed { requestScreenRecording() }
+        case .accessibility:
+            if authorization(for: permission) != .allowed { requestAccessibility() }
+        case .microphone:
+            if authorization(for: permission) == .notRequested { await requestMicrophone() }
+        }
+        try openSettings(for: permission)
+    }
 }
 
 @MainActor
@@ -74,6 +89,10 @@ final class SystemSetupSupport: SetupSupporting {
     }
 
     func requestScreenRecording() { _ = CGRequestScreenCaptureAccess() }
+    func requestAccessibility() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
     func requestMicrophone() async { _ = await AVCaptureDevice.requestAccess(for: .audio) }
 
     var loginStatus: SMAppService.Status { SMAppService.mainApp.status }

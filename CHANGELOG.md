@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.4.0 Alpha 1 · 2026-12-14
+
+- Request screen recording, accessibility, or microphone access when opening its privacy settings from Setup.
+
 ## Linux 0.2.4 · 2026-12-14
 
 - A fixed footer outside the scrolling pane no longer causes a finished capture to be marked partial.
