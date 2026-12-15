@@ -33,7 +33,7 @@ karuto --version
 karuto capture
 ```
 
-Homebrew builds the [Linux 0.2.2 release](https://github.com/rayhagimoto/karuto/releases/tag/linux-v0.2.2) from source. Run `karuto configure --auto` in your Wayland desktop session to set up Ctrl+Shift+4, and use `karuto update` for future upgrades. See the [Karuto tap](https://github.com/rayhagimoto/homebrew-karuto) for optional dependencies and launcher setup.
+Homebrew builds the [Linux 0.2.3 release](https://github.com/rayhagimoto/karuto/releases/tag/linux-v0.2.3) from source. Run `karuto configure --auto` in your Wayland desktop session to set up Ctrl+Shift+4, and use `karuto update` for future upgrades. See the [Karuto tap](https://github.com/rayhagimoto/homebrew-karuto) for optional dependencies and launcher setup.
 
 **Arch Linux.** Download the package from the [Linux 0.2.0 release](https://github.com/rayhagimoto/karuto/releases/tag/linux-v0.2.0) and run:
 

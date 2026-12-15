@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## Linux 0.2.3 · 2026-12-14
+
+- Press Enter on a scrolling selection to start automatic capture without choosing a scrolling mode first.
+- Scroll more quickly and retry brief redraws before advancing. Preserve the full selected width when repeated terminal text moves consistently with the rest of the capture.
+- If automatic capture cannot continue, resume manually, save the verified portion, or discard it.
+
 ## Linux 0.2.2 · 2026-12-14
 
 - On Linux, run `karuto update` to refresh Homebrew and upgrade a Karuto installation from the project tap.
