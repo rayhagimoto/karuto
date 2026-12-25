@@ -12,6 +12,8 @@ final class CaptureCoordinator {
     var isRecording: Bool { recording.isRecording }
     var isRecordingBusy: Bool { recording.isBusy }
     private let captureUI: CaptureUIController
+    private var isChoosingRecordingOptions = false
+    var ownsCaptureKeyboard: Bool { isChoosingRecordingOptions || captureUI.ownsCaptureKeyboard }
     private let previews = ResultPreviewController()
     private let clipboard: CaptureClipboard
     private var savePanel: NSSavePanel?
@@ -96,14 +98,15 @@ final class CaptureCoordinator {
         engine.onFailure = { [weak self] error in self?.streamFailed(error) }
     }
 
-    func openToolbar(initialMode: CaptureMode = .snapshot, initialRegion: CaptureRegion? = nil) {
+    func openToolbar(initialMode: CaptureMode = .snapshot, initialRegion: CaptureRegion? = nil,
+                     preselectLastArea: Bool = false) {
         guard phase == .idle else { return }
         captureUI.ocrEnabled = false
         captureUI.loadPreferences(mode: recording.isBusy ? .snapshot : initialMode, region: initialRegion)
-        beginSelection()
+        beginSelection(preselectLastArea: preselectLastArea)
     }
 
-    private func beginSelection() {
+    private func beginSelection(preselectLastArea: Bool) {
         guard phase == .idle else { return }
         let freeze = captureUI.usesFrozenSelection
         let id = UUID(); operationID = id; phase = .selecting
@@ -112,21 +115,23 @@ final class CaptureCoordinator {
             await pending?.value
             guard let self, operationID == id, !Task.isCancelled else { return }
             do {
-                let frozen: FrozenDesktop?
-                let catalog: CaptureCatalog
-                if freeze {
-                    let snapshot = try await selectionEngine.freezeDesktop()
-                    frozen = snapshot
-                    catalog = snapshot.catalog
-                } else {
+                let live = freeze ? nil : selectionEngine.selectionCatalog()
+                let freezeForRecall = live.map { captureUI.usesFrozenSelection(in: $0, preselectLastArea: preselectLastArea) } ?? false
+                var frozen = freeze || freezeForRecall ? try await selectionEngine.freezeDesktop() : nil
+                guard operationID == id, !Task.isCancelled else { return }
+                var shouldRecall = preselectLastArea
+                var catalog = frozen?.catalog ?? live ?? selectionEngine.selectionCatalog()
+                if freezeForRecall, !captureUI.usesFrozenSelection(in: catalog, preselectLastArea: preselectLastArea) {
+                    // The display changed while freezing. Resume the normal live overlay.
                     frozen = nil
+                    shouldRecall = false
                     catalog = selectionEngine.selectionCatalog()
                 }
-                guard operationID == id, !Task.isCancelled else { return }
                 guard !catalog.displays.isEmpty else { throw CaptureError.targetMissing }
                 frozenDesktop = frozen
                 self.catalog = catalog
-                captureUI.present(catalog: catalog, frozenFrames: frozen?.frames ?? [:])
+                captureUI.present(catalog: catalog, frozenFrames: frozen?.frames ?? [:], preselectLastArea: shouldRecall)
+                if ownsCaptureKeyboard { onStateChange?() }
             } catch { fail(error, id: id) }
         }
     }
@@ -232,8 +237,12 @@ final class CaptureCoordinator {
         }
         if mode == .screenRecording {
             let id = operationID
+            // The options modal owns its confirm/cancel chords after the overlay dismisses.
+            isChoosingRecordingOptions = true
+            onStateChange?()
             let options = settingsUI.chooseRecordingOptions(delaySeconds: delaySeconds)
-            guard operationID == id else { return }
+            isChoosingRecordingOptions = false
+            guard operationID == id else { onStateChange?(); return }
             if let options {
                 recording.start(target: target, options: options, delaySeconds: delaySeconds)
             }
@@ -306,7 +315,11 @@ final class CaptureCoordinator {
                     let image: CGImage
                     do {
                         defer {
-                            if operationID == id { captureUI.finishHoverCapture() }
+                            if operationID == id {
+                                let hadCaptureKeyboard = ownsCaptureKeyboard
+                                captureUI.finishHoverCapture()
+                                if hadCaptureKeyboard { onStateChange?() }
+                            }
                         }
                         if let frozen {
                             image = try frozen.image(for: target)
@@ -382,6 +395,7 @@ final class CaptureCoordinator {
     }
 
     func stop() {
+        guard !isChoosingRecordingOptions else { return }
         if phase == .scrolling { stopScrolling() }
         else if recording.isBusy { recording.stop() }
         else if phase == .preparing || phase == .selecting { cancel() }
@@ -482,7 +496,7 @@ final class CaptureCoordinator {
         scrollContentGuide.dismiss()
         task?.cancel(); selectionTask?.cancel(); elapsedTask?.cancel()
         let oldDirectory = directory; let oldStitcher = stitcher
-        phase = .finalizing; frozenDesktop = nil; controls.dismiss(); captureUI.dismiss(); operationID = nil
+        frozenDesktop = nil; controls.dismiss(); captureUI.dismiss(); operationID = nil; phase = .finalizing
         Task { [weak self] in
             guard let self else { return }
             await engine.stopFrames()

@@ -71,6 +71,8 @@ Press **Return** to confirm a selection. The gear menu also offers **Capture**, 
 
 Copy and Save are available with Instant Capture off. Turn **Instant Capture** on to capture on mouse release, or choose **Annotate after selection** in Capture options to keep one selection open for markup. Choose **Freeze Display** to select from a still frame. Snapshot and Screen Recording remember their own region and timer. Scrolling is temporary. The next ordinary capture opens the last regular snapshot region, or Area by default. In **Settings → Keyboard Shortcuts**, assign shortcuts to open Area, Window, Fullscreen, Scrolling, or Screen Recording directly. **Capture Previous Area** can also be assigned a global shortcut to repeat a capture directly.
 
+**Open with Last Selection** reopens the last finished area for editing, even if you closed it without capturing. Karuto remembers the selection bounds across launches, not the image or annotations. Reopening the selection doesn't trigger capture. If no valid area is available, the overlay opens normally. This action has no default shortcut.
+
 For untimed snapshots, Karuto keeps the pointer over the original app while its crosshair moves. This preserves hover effects with either live or frozen selection when macOS allows Karuto to intercept input and hide the system pointer in the background. Confirm with your capture shortcut, Instant Capture, or the annotation palette’s checkmark. Native menus, text editing, and dimension fields return pointer control to the overlay.
 
 ### Annotate before capture
@@ -113,7 +115,7 @@ https://github.com/user-attachments/assets/36a4f7fd-deed-460e-adc7-7f7c3f5a9443
 
 ### Customize Karuto
 
-Choose an appearance and app icon, and configure launch at login. Search by action name or key combination in **Settings → Keyboard Shortcuts**, then assign or clear a shortcut. **Settings → Setup** links directly to the macOS permissions Karuto uses. Capture, text recognition, and stitching run locally.
+Choose an appearance and app icon, and configure launch at login. Search by action name or key combination in **Settings → Keyboard Shortcuts**, then assign or clear a shortcut. The same key combination can do different things depending on what you're doing. If both actions apply, the more specific one wins. **Settings → Setup** links directly to the macOS permissions Karuto uses. Capture, text recognition, and stitching run locally.
 
 | Appearance | Keyboard shortcuts |
 | --- | --- |

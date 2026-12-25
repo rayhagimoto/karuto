@@ -45,20 +45,28 @@ struct KeymapTests {
         #expect(defaults.binding(for: .preferences) == ShortcutBinding(keyCode: 43, modifiers: .command))
         #expect(defaults.binding(for: .toggleInstantCapture) == nil)
         #expect(defaults.binding(for: .toggleFreezeDisplay) == nil)
-        let edited = defaults.setting(nil, for: .confirmCapture)
+        #expect(defaults.binding(for: .openLastArea) == nil)
+        #expect(ShortcutAction.openLastArea.scope == .global)
+        #expect(ShortcutAction.openLastArea.overlayLaunch?.mode == .snapshot)
+        #expect(ShortcutAction.openLastArea.overlayLaunch?.region == nil)
+        #expect(ShortcutAction.openLastArea.rawValue == "openLastArea")
+        let recall = ShortcutBinding(keyCode: UInt16(kVK_ANSI_R), modifiers: [.command, .shift])
+        let edited = defaults.setting(nil, for: .confirmCapture).setting(recall, for: .openLastArea)
         let decoded = try JSONDecoder().decode(KeymapConfiguration.self, from: JSONEncoder().encode(edited))
         #expect(decoded.binding(for: .confirmCapture) == nil)
         #expect(decoded.binding(for: .cancelCapture) == defaults.binding(for: .cancelCapture))
-        #expect(try decoded.validated() == edited)
+        #expect(decoded.binding(for: .openLastArea) == recall)
+        #expect(decoded.adoptingNewDefaults().binding(for: .alignTextRight) == recall)
+        #expect(try decoded.adoptingNewDefaults().validated() == edited)
     }
 
     @Test func existingCustomBindingsWinOverNewEditorDefaults() throws {
         let fixture = Fixture()
         let recall = try #require(ShortcutAction.selectLastArea.defaultBinding)
-        let old = KeymapConfiguration().setting(recall, for: .areaMode)
+        let old = KeymapConfiguration().setting(recall, for: .toggleFreezeDisplay)
         fixture.defaults.set(try JSONEncoder().encode(old), forKey: "keymap.v1")
         #expect(fixture.settings.keymap.binding(for: .selectLastArea) == nil)
-        #expect(fixture.settings.keymap.binding(for: .areaMode) == recall)
+        #expect(fixture.settings.keymap.binding(for: .toggleFreezeDisplay) == recall)
         #expect(fixture.settings.keymap.binding(for: .undoAnnotation) == ShortcutAction.undoAnnotation.defaultBinding)
     }
 
@@ -71,14 +79,14 @@ struct KeymapTests {
         let defaults = try fixture.settings.keymap.validated()
         for (key, action) in keys {
             let binding = ShortcutBinding(keyCode: UInt16(key), modifiers: [])
-            #expect(defaults.action(for: binding, in: .overlay) == action)
-            #expect(defaults.action(for: binding, in: .global) == nil)
+            #expect(defaults.overlayAction(for: binding, mode: .snapshot, hasSelection: false) == action)
+            #expect(defaults.overlayAction(for: binding, mode: .screenRecording, hasSelection: false) == (action == .scrollingMode ? nil : action))
         }
         let one = ShortcutBinding(keyCode: UInt16(kVK_ANSI_1), modifiers: [])
         let existing = defaults.setting(one, for: .toggleInstantCapture).setting(nil, for: .scrollingMode)
         fixture.defaults.set(try JSONEncoder().encode(existing), forKey: "keymap.v1")
         let migrated = fixture.settings.keymap
-        #expect(migrated.action(for: one, in: .overlay) == .toggleInstantCapture)
+        #expect(migrated.overlayAction(for: one, mode: .snapshot, hasSelection: false) == .toggleInstantCapture)
         #expect(migrated.binding(for: .areaMode) == nil)
         #expect(migrated.binding(for: .scrollingMode) == nil)
         #expect(migrated.binding(for: .fullscreenMode) == defaults.binding(for: .fullscreenMode))
@@ -90,13 +98,19 @@ struct KeymapTests {
         let save = ShortcutBinding(keyCode: 1, modifiers: .command)
         #expect(fixture.settings.keymap.binding(for: .copyScreenshot) == copy)
         #expect(fixture.settings.keymap.binding(for: .saveScreenshot) == save)
-        let old = KeymapConfiguration().setting(copy, for: .previousArea).setting(save, for: .confirmCapture)
-        fixture.defaults.set(try JSONEncoder().encode(old), forKey: "keymap.v1")
+        let legacy = #"""
+        {"version":1,"assignments":{
+          "previousArea":{"binding":{"keyCode":8,"modifiers":\#(NSEvent.ModifierFlags.command.rawValue)}},
+          "confirmCapture":{"binding":{"keyCode":1,"modifiers":\#(NSEvent.ModifierFlags.command.rawValue)}}
+        }}
+        """#
+        fixture.defaults.set(Data(legacy.utf8), forKey: "keymap.v1")
         let migrated = fixture.settings.keymap
         #expect(migrated.binding(for: .copyScreenshot) == nil)
         #expect(migrated.binding(for: .saveScreenshot) == nil)
         #expect(migrated.binding(for: .previousArea) == copy)
         #expect(migrated.binding(for: .confirmCapture) == save)
+        #expect(migrated.overlayAction(for: save, mode: .snapshot, hasSelection: true) == .confirmCapture)
         let replacement = ShortcutBinding(keyCode: 7, modifiers: [.option, .command])
         fixture.settings.keymap = migrated.setting(replacement, for: .copyScreenshot).setting(nil, for: .saveScreenshot)
         let reopened = AppSettings(defaults: fixture.defaults).keymap
@@ -104,13 +118,37 @@ struct KeymapTests {
         #expect(reopened.binding(for: .saveScreenshot) == nil)
     }
 
+    @Test func newlySharedDefaultAndUnknownAssignmentSurviveSettingsEditAndReload() throws {
+        let fixture = Fixture()
+        let modifier = NSEvent.ModifierFlags.command.rawValue
+        let legacy = #"""
+        {"version":1,"assignments":{"futureAction":{"binding":{"keyCode":1,"modifiers":\#(modifier)}}}}
+        """#
+        fixture.defaults.set(Data(legacy.utf8), forKey: "keymap.v1")
+        let controller = KeymapController(settings: fixture.settings, global: GlobalShortcut(backend: fixture.backend))
+        let save = try #require(ShortcutAction.saveScreenshot.defaultBinding)
+        try controller.update(action: .confirmCapture, binding: save)
+        let reopened = AppSettings(defaults: fixture.defaults).keymap
+        #expect(reopened.version == 1)
+        #expect(reopened.binding(for: .confirmCapture) == save)
+        #expect(reopened.binding(for: .saveScreenshot) == save)
+        #expect(reopened.overlayAction(for: save, mode: .snapshot, hasSelection: true) == .saveScreenshot)
+        let data = try #require(fixture.defaults.data(forKey: "keymap.v1"))
+        let document = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let assignments = try #require(document?["assignments"] as? [String: [String: [String: Int]]])
+        #expect(assignments["saveScreenshot"]?["binding"]?["keyCode"] == Int(save.keyCode))
+        #expect(assignments["futureAction"]?["binding"] == ["keyCode": 1, "modifiers": Int(modifier)])
+        try controller.update(action: .saveScreenshot, binding: nil)
+        #expect(AppSettings(defaults: fixture.defaults).keymap.binding(for: .saveScreenshot) == nil)
+    }
+
     @Test func OCRDefaultPreservesCustomAndClearedShortcuts() throws {
         let fixture = Fixture()
         let o = ShortcutBinding(keyCode: 31, modifiers: [])
         #expect(fixture.settings.keymap.binding(for: .toggleOCR) == o)
-        let existing = KeymapConfiguration().setting(o, for: .windowMode)
+        let existing = KeymapConfiguration().setting(o, for: .toggleFreezeDisplay)
         fixture.defaults.set(try JSONEncoder().encode(existing), forKey: "keymap.v1")
-        #expect(fixture.settings.keymap.binding(for: .windowMode) == o)
+        #expect(fixture.settings.keymap.binding(for: .toggleFreezeDisplay) == o)
         #expect(fixture.settings.keymap.binding(for: .toggleOCR) == nil)
         fixture.settings.keymap = KeymapConfiguration().setting(nil, for: .toggleOCR)
         #expect(fixture.settings.keymap.binding(for: .toggleOCR) == nil)
@@ -130,17 +168,22 @@ struct KeymapTests {
         #expect(fixture.settings.keymap.binding(for: action) == nil)
     }
 
-    @Test func duplicateAcrossScopesAndUnsafeGlobalBindingAreRejected() throws {
+    @Test func simultaneousApplicationChordsAndUnsafeBindingsAreRejected() throws {
         let defaults = KeymapConfiguration()
         let appChord = try #require(defaults.binding(for: .preferences))
-        #expect(throws: KeymapError.self) { try defaults.setting(appChord, for: .areaMode).validated() }
-        #expect(throws: KeymapError.self) { try defaults.setting(ShortcutBinding(keyCode: 0, modifiers: []), for: .openCapture).validated() }
+        for action in [ShortcutAction.openLastArea, .stopCapture, .areaMode, .recordingMode, .copyScreenshot, .snapshotMode] {
+            #expect(throws: KeymapError.self) { try defaults.setting(appChord, for: action).validated() }
+        }
+        let unsafe = ShortcutBinding(keyCode: UInt16(kVK_ANSI_A), modifiers: .shift)
+        for action in [ShortcutAction.openLastArea, .stopCapture, .quit] {
+            #expect(throws: KeymapError.self) { try defaults.setting(unsafe, for: action).validated() }
+        }
         #expect(throws: KeymapError.self) { try defaults.setting(ShortcutBinding(keyCode: 55, modifiers: .command), for: .areaMode).validated() }
         var future = defaults; future.version = 99
         #expect(throws: KeymapError.self) { try future.validated() }
     }
 
-    @Test func textShortcutsCanOverrideApplicationChordsButNotGlobalChords() throws {
+    @Test func textShortcutsCanReuseApplicationAndBackgroundChords() throws {
         let fixture = Fixture()
         let close = ShortcutBinding(keyCode: 13, modifiers: .command)
         let keymap = KeymapController(settings: fixture.settings, global: GlobalShortcut(backend: fixture.backend))
@@ -155,6 +198,70 @@ struct KeymapTests {
         fixture.defaults.set(try JSONEncoder().encode(old), forKey: "keymap.v1")
         #expect(fixture.settings.keymap.binding(for: .alignTextRight) == nil)
         #expect(fixture.settings.keymap.binding(for: .previousArea) == alignRight)
+        fixture.settings.keymap = old
+        #expect(fixture.settings.keymap.binding(for: .alignTextRight) == alignRight)
+        fixture.settings.keymap = old.setting(nil, for: .alignTextRight)
+        #expect(fixture.settings.keymap.binding(for: .alignTextRight) == nil)
+    }
+
+    @Test func oneChordCanLaunchStopAndResolveByOverlayContext() throws {
+        let chord = ShortcutBinding(keyCode: UInt16(kVK_ANSI_R), modifiers: [.command, .shift])
+        let actions: [ShortcutAction] = [.openLastArea, .stopCapture, .cancelCapture, .recordingMode, .undoAnnotation, .snapshotMode]
+        let assigned = actions.reduce(KeymapConfiguration()) { $0.setting(chord, for: $1) }
+        let keymap = try assigned.preservingSharedDefaults().adoptingNewDefaults().validated()
+        for action in actions { #expect(keymap.binding(for: action) == chord) }
+        #expect(keymap.action(for: chord, in: .textEditing) == .alignTextRight)
+        #expect(keymap.overlayAction(for: chord, mode: .snapshot, hasSelection: true) == .undoAnnotation)
+        #expect(keymap.overlayAction(for: chord, mode: .snapshot, hasSelection: false) == .recordingMode)
+        #expect(keymap.overlayAction(for: chord, mode: .screenRecording, hasSelection: true) == .snapshotMode)
+        #expect(keymap.setting(nil, for: .snapshotMode).overlayAction(for: chord, mode: .screenRecording, hasSelection: true) == .cancelCapture)
+        #expect(keymap.setting(nil, for: .recordingMode).overlayAction(for: chord, mode: .snapshot, hasSelection: false) == .cancelCapture)
+        #expect(keymap.globalBindings(background: true, inProgress: false)[.openLastArea] == chord)
+        #expect(keymap.globalBindings(background: true, inProgress: false)[.stopCapture] == nil)
+        #expect(keymap.globalBindings(background: false, inProgress: true) == [.stopCapture: chord])
+        #expect(keymap.globalBindings(background: false, inProgress: false).isEmpty)
+        let concurrent = keymap.globalBindings(background: true, inProgress: true)
+        #expect(concurrent[.openLastArea] == nil)
+        #expect(concurrent[.stopCapture] == chord)
+        #expect(concurrent[.openCapture] == ShortcutAction.openCapture.defaultBinding)
+    }
+
+    @Test(arguments: [(ShortcutAction.recordingMode, CaptureMode.snapshot), (.snapshotMode, .screenRecording)])
+    func directModeShortcutsOnlySwitchFromTheOtherMode(action: ShortcutAction, from mode: CaptureMode) throws {
+        let chord = ShortcutBinding(keyCode: UInt16(kVK_ANSI_Y), modifiers: [])
+        let keymap = try KeymapConfiguration().setting(chord, for: action).validated()
+        let destination: CaptureMode = mode == .snapshot ? .screenRecording : .snapshot
+        #expect(keymap.overlayAction(for: chord, mode: mode, hasSelection: false) == action)
+        #expect(keymap.overlayAction(for: chord, mode: destination, hasSelection: true) == nil)
+    }
+
+    @Test func sameTierAndManualScrollStopCollisionsAreRejected() throws {
+        let chord = ShortcutBinding(keyCode: UInt16(kVK_ANSI_Y), modifiers: .command)
+        let defaults = KeymapConfiguration()
+        let collisions: [(ShortcutAction, ShortcutAction)] = [
+            (.openLastArea, .previousArea), (.confirmCapture, .cancelCapture), (.toggleOCR, .recordingMode),
+            (.undoAnnotation, .copyScreenshot), (.alignTextLeft, .finishText), (.stopCapture, .scrollDown)
+        ]
+        for (first, second) in collisions {
+            let assigned = defaults.setting(chord, for: first)
+            #expect(throws: KeymapError.self) { try assigned.setting(chord, for: second).validated() }
+            let reassigned = try assigned.setting(nil, for: first).setting(chord, for: second).validated()
+            #expect(reassigned.binding(for: first) == nil)
+            #expect(reassigned.binding(for: second) == chord)
+        }
+    }
+
+    @Test(arguments: [ShortcutAction.previousArea, .restoreCapture])
+    func overlayFallbackPrioritizesStopOnlyWhileRecording(action: ShortcutAction) throws {
+        let chord = ShortcutBinding(keyCode: UInt16(kVK_ANSI_Y), modifiers: .command)
+        let keymap = try KeymapConfiguration().setting(chord, for: action).setting(chord, for: .stopCapture).validated()
+        #expect(keymap.overlayAction(for: chord, mode: .snapshot, hasSelection: true) == nil)
+        #expect(keymap.overlayFallback(for: chord, recordingBusy: false) == action)
+        #expect(keymap.overlayFallback(for: chord, recordingBusy: true) == .stopCapture)
+        #expect(keymap.setting(nil, for: action).overlayFallback(for: chord, recordingBusy: false) == .stopCapture)
+        #expect(keymap.setting(nil, for: .stopCapture).overlayFallback(for: chord, recordingBusy: true) == action)
+        let backgroundOnly = KeymapConfiguration().setting(chord, for: .openLastArea)
+        #expect(backgroundOnly.overlayFallback(for: chord, recordingBusy: false) == nil)
     }
 
     @Test func auditedShortcutsHaveTheirOwnConfigurableContexts() throws {
@@ -164,9 +271,9 @@ struct KeymapTests {
         let commandC = ShortcutBinding(keyCode: 8, modifiers: .command)
         let defaults = try fixture.settings.keymap.validated()
         #expect(defaults.action(for: down, in: .manualScroll) == .scrollDown)
-        #expect(defaults.action(for: down, in: .overlay) == .nextToolbarGroup)
+        #expect(defaults.overlayAction(for: down, mode: .snapshot, hasSelection: false) == .nextToolbarGroup)
         #expect(defaults.action(for: tab, in: .selectionDimensions) == .nextDimensionField)
-        #expect(defaults.action(for: tab, in: .overlay) == .toggleToolbarVisibility)
+        #expect(defaults.overlayAction(for: tab, mode: .snapshot, hasSelection: false) == .toggleToolbarVisibility)
         #expect(defaults.action(for: commandC, in: .recognizedText) == .copyRecognizedTextSelection)
         #expect(defaults.action(for: commandC, in: .textEditing) == .copyText)
         let old = defaults.setting(down, for: .areaMode)
@@ -201,6 +308,14 @@ struct KeymapTests {
         view.layoutSubtreeIfNeeded()
         let fullHeight = document.frame.height
         #expect(records().count == ShortcutAction.allCases.count)
+        let groups = ["Background", "Capture in progress", "While Karuto is active", "All overlays", "Snapshot overlay",
+                      "Snapshot selection", "Recording overlay", "Annotation text editor", "Recognized text", "Selection dimensions",
+                      "Manual scrolling capture"]
+        let groupLabels = visible(document).compactMap { ($0 as? NSTextField)?.stringValue }.filter(groups.contains)
+        #expect(groupLabels == groups)
+        try filter("snapshot overlay")
+        #expect(records().contains("Record shortcut for Toggle OCR for this session"))
+        #expect(!records().contains("Record shortcut for Open with Last Selection"))
         try filter("algn lft")
         #expect(records() == ["Record shortcut for Align text left"])
         #expect(document.frame.height < fullHeight)

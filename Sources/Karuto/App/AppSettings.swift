@@ -19,6 +19,25 @@ enum AppIconPreference: String, CaseIterable {
 }
 
 
+/// The last explicitly finalized area, independent of whether it was captured.
+struct LastSelectedArea: Codable, Equatable {
+    let displayID: UInt32
+    let displayFrame: CGRect
+    let rect: CGRect
+
+    var isValid: Bool {
+        [displayFrame, rect].allSatisfy { bounds in
+            bounds.size.width >= 2 && bounds.size.height >= 2
+                && [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY].allSatisfy(\.isFinite)
+        } && displayFrame.contains(rect)
+    }
+
+    func target(in catalog: CaptureCatalog) -> CaptureTarget? {
+        guard isValid, catalog.displays.contains(where: { $0.id == displayID && $0.frame == displayFrame }) else { return nil }
+        return .area(displayID: displayID, rect: rect)
+    }
+}
+
 @MainActor
 final class AppSettings {
     private let defaults: UserDefaults
@@ -89,6 +108,15 @@ final class AppSettings {
         get { defaults.bool(forKey: "freezeDisplay") }
         set { defaults.set(newValue, forKey: "freezeDisplay") }
     }
+    var lastSelectedArea: LastSelectedArea? {
+        guard let data = defaults.data(forKey: "capture.lastSelectedArea") else { return nil }
+        return try? JSONDecoder().decode(LastSelectedArea.self, from: data)
+    }
+    func rememberSelectedArea(_ rect: CGRect, on display: CaptureDisplay) {
+        let area = LastSelectedArea(displayID: display.id, displayFrame: display.frame, rect: rect)
+        guard area.isValid, let data = try? JSONEncoder().encode(area) else { return }
+        defaults.set(data, forKey: "capture.lastSelectedArea")
+    }
     func capturePreferences(for mode: CaptureMode) -> CaptureSessionPreferences {
         let prefix = "capture.\(mode.rawValue)"
         let region = CaptureRegion(rawValue: defaults.string(forKey: prefix + ".region") ?? "") ?? .area
@@ -156,7 +184,7 @@ final class AppSettings {
         }
         set {
             guard let validated = try? newValue.validated(),
-                  let data = try? JSONEncoder().encode(validated) else { return }
+                  let data = try? JSONEncoder().encode(validated.preservingSharedDefaults()) else { return }
             defaults.set(data, forKey: "keymap.v1")
         }
     }

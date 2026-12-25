@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.0 Alpha 2 · 2026-12-25
+
+- The cursor shows the resize direction at selection edges and corners, and switches to a pan cursor when moving the selection.
+- Reuse the same keyboard shortcut for different actions inside and outside the capture overlay.
+- Assign a shortcut to **Open with Last Selection** to reopen the last finished area for editing without taking a capture. If no valid area is available, the overlay opens normally. No shortcut is assigned by default.
+
 ## 0.4.0 Alpha 1 · 2026-12-14
 
 - Prevent tooltips from lingering over other apps when Karuto panels close. The capture shortcut remains visible in the menu bar menu.

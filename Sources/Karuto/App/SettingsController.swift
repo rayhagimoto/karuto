@@ -331,12 +331,18 @@ final class SettingsController: NSObject, NSWindowDelegate {
         let keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak panel] event in
             let consumed = MainActor.assumeIsolated {
                 guard let self, let panel, NSApp.modalWindow === panel,
-                      let keymap = self.keymap, !keymap.isRecordingShortcut else { return false }
-                switch keymap.action(for: event, in: .overlay) {
-                case .confirmCapture: NSApp.stopModal(withCode: .OK); return true
-                case .cancelCapture: NSApp.stopModal(withCode: .cancel); return true
-                default: return false
+                      let keymap = self.keymap, !keymap.isRecordingShortcut,
+                      let binding = ShortcutBinding(event: event) else { return false }
+                let configuration = keymap.configuration
+                if configuration.binding(for: .confirmCapture) == binding {
+                    NSApp.stopModal(withCode: .OK)
+                    return true
                 }
+                if configuration.binding(for: .cancelCapture) == binding {
+                    NSApp.stopModal(withCode: .cancel)
+                    return true
+                }
+                return false
             }
             return consumed ? nil : event
         }

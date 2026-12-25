@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import os
 
 @main
 struct KarutoApplication {
@@ -23,6 +24,7 @@ struct KarutoApplication {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private static let shortcutLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "local.karuto.app", category: "KeyboardShortcuts")
     private var statusItem: NSStatusItem?
     private var coordinator: CaptureCoordinator?
     private var keymap: KeymapController?
@@ -88,15 +90,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             add("Quit Karuto", action: #selector(quit), command: .quit, to: menu)
             item.menu = menu; statusItem = item
             refreshStatusIcon()
-            coordinator.onStateChange = { [weak self, weak coordinator] in
+            coordinator.onStateChange = { [weak self, weak coordinator, weak keymap] in
                 guard let self, let coordinator else { return }
-                self.stopItem?.isHidden = !(coordinator.isRecording || coordinator.phase == .scrolling)
+                let shortcuts = Self.captureShortcutAvailability(phase: coordinator.phase,
+                    ownsKeyboard: coordinator.ownsCaptureKeyboard, recordingBusy: coordinator.isRecordingBusy)
+                self.stopItem?.isHidden = !shortcuts.showStop
                 self.refreshStatusIcon()
+                keymap?.setGlobalContexts(background: shortcuts.background, inProgress: shortcuts.inProgress)
             }
             keymap.onAction = { [weak self] action in self?.dispatch(action) }
             keymap.onChange = { [weak self] in self?.refreshKeymap() }
-            keymap.onError = { [weak coordinator] error in
-                Task { @MainActor in coordinator?.showError(error, title: "Keyboard shortcut unavailable") }
+            keymap.onGlobalRegistrationChange = { [weak self] in self?.refreshMenuShortcuts() }
+            keymap.onError = { error in
+                // The menu shows the warning. Never take focus from capture to report a registration failure.
+                Self.shortcutLog.error("\(error.localizedDescription, privacy: .public)")
             }
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 let handled = MainActor.assumeIsolated {
@@ -104,6 +111,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           !keymap.isRecordingShortcut, NSApp.modalWindow == nil,
                           self.coordinator?.isCaptureMenuTracking != true else { return false }
                     if self.coordinator?.handleFocusedCaptureKeyEvent(event) == true { return true }
+                    if event.isARepeat {
+                        // Don't let a repeated application shortcut fall through to its native menu equivalent.
+                        let binding = ShortcutBinding(keyCode: event.keyCode, modifiers: event.modifierFlags)
+                        return keymap.configuration.action(for: binding, in: .application) != nil
+                    }
                     guard let action = keymap.action(for: event, in: .application) else { return false }
                     self.dispatch(action)
                     return true
@@ -111,12 +123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return handled ? nil : event
             }
             refreshKeymap()
+            // Startup failures are indicated in the menu by refreshMenuShortcuts().
             do { try keymap.start() }
-            catch {
-                for item in actionItems[.keymap] ?? [] {
-                    item.subtitle = "Keyboard shortcut unavailable. Choose another in Settings."
-                }
-            }
+            catch { keymap.onError?(error) }
             let event = NSAppleEventManager.shared().currentAppleEvent
             let loginLaunch = event?.eventID == kAEOpenApplication
                 && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -132,20 +141,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return item
     }
 
+    static func captureShortcutAvailability(phase: CaptureCoordinator.Phase, ownsKeyboard: Bool, recordingBusy: Bool)
+        -> (background: Bool, inProgress: Bool, showStop: Bool) {
+        let canStop = recordingBusy || phase == .scrolling || phase == .preparing || (phase == .selecting && !ownsKeyboard)
+        return (!ownsKeyboard && phase == .idle, !ownsKeyboard && canStop, canStop)
+    }
+
     private func refreshKeymap() {
+        refreshMenuShortcuts()
+        coordinator?.refreshKeymap()
+    }
+
+    private func refreshMenuShortcuts() {
         guard let keymap else { return }
         for (action, items) in actionItems {
-            let binding = keymap.configuration.binding(for: action)
-            for item in items {
-                if action == .keymap { item.subtitle = nil }
-                item.keyEquivalent = binding?.menuKeyEquivalent ?? ""
-                item.keyEquivalentModifierMask = binding?.modifierFlags ?? []
+            if action.scope == .global {
+                // Carbon owns global chords. A native equivalent would still fire when Carbon is suspended.
+                let shortcut = keymap.registeredGlobalBinding(for: action)?.displayString
+                for item in items { item.subtitle = shortcut }
+            } else {
+                let binding = keymap.configuration.binding(for: action)
+                for item in items {
+                    if action == .keymap {
+                        item.subtitle = keymap.hasUnavailableGlobalShortcut
+                            ? "Keyboard shortcut unavailable. Choose another in Settings." : nil
+                    }
+                    item.keyEquivalent = binding?.menuKeyEquivalent ?? ""
+                    item.keyEquivalentModifierMask = binding?.modifierFlags ?? []
+                }
             }
         }
-        let shortcut = keymap.configuration.binding(for: .openCapture)?.displayString
+        let shortcut = keymap.activeCaptureShortcut?.displayString
         // A native status item tooltip can linger over other apps after hover ends.
         statusItem?.button?.setAccessibilityHelp(shortcut.map { "Open capture with \($0)" } ?? "Open capture from this menu")
-        coordinator?.refreshKeymap()
     }
 
     private func refreshStatusIcon() {
@@ -193,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func dispatch(_ action: ShortcutAction) {
         if let launch = action.overlayLaunch {
-            requestCaptureToolbar(mode: launch.mode, region: launch.region)
+            requestCaptureToolbar(mode: launch.mode, region: launch.region, preselectLastArea: action == .openLastArea)
             return
         }
         switch action {
@@ -207,9 +235,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default: break // Overlay commands are owned by the selection controller.
         }
     }
-    private func requestCaptureToolbar(mode: CaptureMode, region: CaptureRegion?) {
+    private func requestCaptureToolbar(mode: CaptureMode, region: CaptureRegion?, preselectLastArea: Bool = false) {
         guard let coordinator, coordinator.phase == .idle, firstLaunchSetup?.interceptCapture() != true else { return }
-        coordinator.openToolbar(initialMode: mode, initialRegion: region)
+        coordinator.openToolbar(initialMode: mode, initialRegion: region, preselectLastArea: preselectLastArea)
     }
     @objc private func openCapture() { requestCaptureToolbar(mode: .snapshot, region: nil) }
     @objc private func previousCapture() {

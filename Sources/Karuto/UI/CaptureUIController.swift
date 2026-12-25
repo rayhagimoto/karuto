@@ -41,8 +41,20 @@ final class CaptureUIController: NSObject {
     }
     var freezeDisplay: Bool { preferences.freezeDisplay }
     var delaySeconds: Int { preferences.delaySeconds }
-    var usesFrozenSelection: Bool {
+    var usesFrozenSelection: Bool { usesFrozenSelection(for: region) }
+
+    func usesFrozenSelection(in catalog: CaptureCatalog, preselectLastArea: Bool) -> Bool {
+        let openingRegion: CaptureRegion = recalledArea(in: catalog, when: preselectLastArea) == nil ? region : .area
+        return usesFrozenSelection(for: openingRegion)
+    }
+
+    private func usesFrozenSelection(for region: CaptureRegion) -> Bool {
         mode == .snapshot && region != .scrolling && delaySeconds == 0 && freezeDisplay
+    }
+
+    private func recalledArea(in catalog: CaptureCatalog, when requested: Bool) -> CaptureTarget? {
+        guard requested, mode == .snapshot else { return nil }
+        return settings?.lastSelectedArea?.target(in: catalog)
     }
     var samplePreview: ((CaptureTarget) async throws -> CGImage)? {
         didSet { editor.sampleImage = samplePreview }
@@ -73,7 +85,9 @@ final class CaptureUIController: NSObject {
     private var catalog = CaptureCatalog(displays: [], windows: [])
     private let settings: AppSettings?
     private var savedPreferences: [CaptureMode: CaptureSessionPreferences] = [:]
-    private(set) var mode: CaptureMode = .snapshot
+    private(set) var mode: CaptureMode = .snapshot {
+        didSet { if mode != oldValue { updateShortcutHints() } }
+    }
     private var preferences: CaptureSessionPreferences {
         get { savedPreferences[mode] ?? CaptureSessionPreferences(instantCapture: false) }
         set {
@@ -82,7 +96,9 @@ final class CaptureUIController: NSObject {
         }
     }
     private var region: CaptureRegion = .area
-    private var target: CaptureTarget?
+    private var target: CaptureTarget? {
+        didSet { if (target == nil) != (oldValue == nil) { updateShortcutHints() } }
+    }
     private var overlayPanels: [CapturePanel] = []
     private var overlays: [SelectionOverlayView] = []
     private var toolbar: CapturePanel?
@@ -97,20 +113,23 @@ final class CaptureUIController: NSObject {
     private var hint: NSTextField?
     private var focusGroups: [[CaptureToolbarButton]] = []
     private var shortcutButtons: [ShortcutAction: CaptureToolbarButton] = [:]
+    private var shortcutHints: [ShortcutAction: String] = [:]
     private var eventMonitor: Any?
     private var hoverArea: CGRect?
     private var targetLocked = false
     private var hostDisplay: CaptureDisplay?
     private var priorApp: NSRunningApplication?
     private let hoverSession = CaptureHoverSession()
+    var ownsCaptureKeyboard: Bool { eventMonitor != nil || hoverSession.isActive }
     private var takingHoveredSnapshot = false
     private var virtualPress: VirtualPress?
     private enum VirtualPress {
-        case canvas(SelectionOverlayView)
+        case canvas(SelectionOverlayView, originalTarget: CaptureTarget?)
         case panel(CapturePanel, button: NSButton?, start: CGPoint, frame: CGRect)
         case dimensions
     }
     private var pointerLocation: CGPoint { hoverSession.point ?? NSEvent.mouseLocation }
+    private var hasDeferredAnnotationClear: Bool { overlays.contains(where: \.defersAnnotationClear) }
     private var canKeepHover: Bool { mode == .snapshot && region != .scrolling && delaySeconds == 0 && !capturesText }
 
 
@@ -132,10 +151,12 @@ final class CaptureUIController: NSObject {
         editor.presentMenu = { [weak self] menu, button in self?.showMenu(menu, from: button) }
         editor.onPaletteResize = { [weak self] in self?.updateSizeControl() }
         editor.onSelectTool = { [weak self] tool in
-            guard let self, usesAutomaticToolbarVisibility else { return }
-            setToolbarVisible(tool == .select)
+            guard let self else { return }
+            if usesAutomaticToolbarVisibility { setToolbarVisible(tool == .select) }
+            refreshCursor(at: pointerLocation)
         }
         sizeControl.onResize = { [weak self] size in self?.applyDimensions(size) }
+        hoverSession.claimsShortcut = { [weak self] binding in self?.claimsVirtualShortcut(binding) == true }
         hoverSession.onInput = { [weak self] input, point in self?.handleVirtualInput(input, at: point) }
         hoverSession.onInterruption = { [weak self] in self?.onCancel?() }
         loadPreferences()
@@ -157,13 +178,16 @@ final class CaptureUIController: NSObject {
         NotificationCenter.default.removeObserver(self)
     }
 
-    func present(catalog: CaptureCatalog, initialRegion: CaptureRegion? = nil, frozenFrames: [UInt32: CGImage] = [:]) {
+    func present(catalog: CaptureCatalog, initialRegion: CaptureRegion? = nil, frozenFrames: [UInt32: CGImage] = [:],
+                 preselectLastArea: Bool = false) {
         dismiss()
         self.catalog = catalog
         if let initialRegion, mode.supports(initialRegion) {
             preferences.region = initialRegion
             region = initialRegion
         }
+        let recalledArea = recalledArea(in: catalog, when: preselectLastArea)
+        if recalledArea != nil { region = .area }
         priorApp = NSWorkspace.shared.frontmostApplication
         let point = pointerLocation
         hostDisplay = catalog.displays.first(where: { $0.frame.contains(point) }) ?? catalog.displays.first
@@ -173,7 +197,7 @@ final class CaptureUIController: NSObject {
             return id?.uint32Value == hostDisplay.id && screen.frame == hostDisplay.frame
         }
         let keepsHover = canKeepHover && pointerDisplayIsCurrent && hoverSession.start(
-            at: point, displays: catalog.displays.map(\.frame), frontApp: priorApp, bindings: shortcutConfiguration)
+            at: point, displays: catalog.displays.map(\.frame), frontApp: priorApp)
         editor.usesVirtualPointer = keepsHover
         for display in catalog.displays {
             let panel = CapturePanel(contentRect: display.frame, level: CapturePanel.selectionCanvasLevel)
@@ -217,7 +241,8 @@ final class CaptureUIController: NSObject {
         toolbar?.ignoresMouseEvents = keepsHover
         toolbar?.orderFrontRegardless()
         if !keepsHover { activateSelection() }
-        resetSelection()
+        target = recalledArea
+        resetSelection(keepingTarget: recalledArea != nil)
         refreshCursor(at: point)
     }
 
@@ -230,15 +255,29 @@ final class CaptureUIController: NSObject {
     private func useNativeInput() {
         guard let point = hoverSession.point else { return }
         hoverSession.stop()
-        virtualPress = nil
         overlayPanels.forEach { $0.ignoresMouseEvents = false }
         editor.usesVirtualPointer = false
         toolbar?.ignoresMouseEvents = false
+        cancelVirtualPressForHandoff()
         activateSelection()
         if let primary = NSScreen.screens.first {
             _ = CGWarpMouseCursorPosition(CGPoint(x: point.x, y: primary.frame.maxY - point.y))
         }
         refreshCursor(at: point)
+    }
+
+    /// A native mouse-up cannot finish a press consumed by the virtual input tap.
+    func cancelVirtualPressForHandoff() {
+        let press = virtualPress
+        virtualPress = nil
+        guard case let .canvas(view, originalTarget) = press else { return }
+        if view.isInteracting {
+            view.cancelInteraction()
+            target = originalTarget
+            refreshSelection()
+        } else if editor.isDrawing {
+            editor.cancelDraft()
+        }
     }
 
     private func button(at point: CGPoint, in window: NSWindow) -> NSButton? {
@@ -250,27 +289,12 @@ final class CaptureUIController: NSObject {
         return nil
     }
 
-    private func handleVirtualInput(_ input: CaptureHoverSession.Input, at point: CGPoint) {
-        if takingHoveredSnapshot {
-            if case .shortcut(.cancelCapture) = input { onCancel?() }
+    func handleVirtualInput(_ input: CaptureHoverSession.Input, at point: CGPoint) {
+        if case .shortcut(let binding) = input {
+            handleVirtualShortcut(binding)
             return
         }
-        if case .shortcut(let action) = input {
-            switch action {
-            case .preferences: onOpenPreferences?()
-            case .keymap: onOpenKeymap?()
-            case .quit:
-                dismiss()
-                NSApp.terminate(nil)
-            case .nextToolbarGroup, .previousToolbarGroup, .previousToolbarGroupAlternate,
-                 .nextToolbarControl, .previousToolbarControl, .activateToolbarControl:
-                useNativeInput()
-                _ = navigateToolbar(action, in: toolbar)
-            default:
-                handleShortcut(action)
-            }
-            return
-        }
+        guard !takingHoveredSnapshot else { return }
 
         let canvas = overlays.first { $0.display.frame.contains(point) }
         let overToolbar = toolbar?.isVisible == true && toolbar?.frame.contains(point) == true
@@ -287,12 +311,13 @@ final class CaptureUIController: NSObject {
             } else if overToolbar, let toolbar {
                 virtualPress = .panel(toolbar, button: button(at: point, in: toolbar), start: point, frame: toolbar.frame)
             } else if let canvas {
-                virtualPress = .canvas(canvas)
+                virtualPress = .canvas(canvas, originalTarget: target)
                 canvas.press(at: point, clickCount: clickCount, makeKey: false)
             }
         case .dragged:
             switch virtualPress {
-            case .canvas(let view): view.drag(to: point)
+            case let .canvas(view, originalTarget):
+                view.drag(to: point, replacingVirtualTarget: originalTarget != nil)
             case let .panel(panel, button, start, frame):
                 guard hypot(point.x - start.x, point.y - start.y) >= 3 || button == nil else { break }
                 virtualPress = .panel(panel, button: nil, start: start, frame: frame)
@@ -308,7 +333,7 @@ final class CaptureUIController: NSObject {
             let press = virtualPress
             virtualPress = nil
             switch press {
-            case .canvas(let view): view.release(at: point)
+            case .canvas(let view, _): view.release(at: point)
             case let .panel(window, button?, _, _):
                 if button.isEnabled, window.isVisible, self.button(at: point, in: window) === button {
                     button.performClick(nil)
@@ -348,14 +373,18 @@ final class CaptureUIController: NSObject {
 
     @objc private func refreshCursorAfterActivation() { refreshCursor(at: pointerLocation) }
 
-    /// Apply the initial cursor without waiting for a mouse-moved event. The
-    /// non-key selection windows cannot rely on AppKit cursor rectangles alone.
-    func refreshCursor(at point: CGPoint) {
+    /// Apply the cursor without waiting for a mouse-moved event. Non-key
+    /// selection windows cannot rely on AppKit cursor rectangles alone.
+    func refreshCursor(at point: CGPoint, clearToolbarHover: Bool = true) {
+        guard !takingHoveredSnapshot, !overlays.isEmpty else { return }
         let cursor: NSCursor
-        if editor.containsPalette(point) {
+        if let dragCursor = overlays.first(where: \.isInteracting)?.dragCursor {
+            // The pressed canvas owns the cursor even over another display or control.
+            cursor = dragCursor
+        } else if editor.containsPalette(point) {
             cursor = .arrow
         } else if let toolbar, toolbar.isVisible, toolbar.frame.contains(point), let root = toolbar.contentView {
-            clearHoverArea()
+            if clearToolbarHover { clearHoverArea() }
             let hit = root.hitTest(toolbar.convertPoint(fromScreen: point))
             let editable = (hit as? NSTextField)?.isEditable == true || (hit as? NSTextView)?.isEditable == true
             cursor = editable ? .iBeam : .arrow
@@ -365,7 +394,9 @@ final class CaptureUIController: NSObject {
             if let preview = overlay.textPreview, let window = preview.window,
                preview.hasText(at: preview.convert(window.convertPoint(fromScreen: point), from: nil)) {
                 cursor = .iBeam
-            } else { cursor = editor.cursor(at: point) ?? .crosshair }
+            } else {
+                cursor = editor.cursor(at: point) ?? overlay.areaCursor(at: point)
+            }
         } else {
             cursor = .arrow
         }
@@ -472,7 +503,7 @@ final class CaptureUIController: NSObject {
         }
         guard let target else { NSSound.beep(); return }
         editor.finishGesture()
-        let marks = editor.marks
+        let marks = hasDeferredAnnotationClear ? [] : editor.marks
         let selectedRegion = region
         var app = priorApp
         if selectedRegion == .scrolling, case let .area(_, rect) = target {
@@ -573,13 +604,17 @@ final class CaptureUIController: NSObject {
     }
 
     /// All area-producing gestures end here, including a click on a proposed window.
-    fileprivate func commitArea(_ rect: CGRect, display: CaptureDisplay, scrollPoint: CGPoint? = nil) {
+    fileprivate func commitArea(_ rect: CGRect, display: CaptureDisplay, scrollPoint: CGPoint? = nil,
+                                allowsInstantCapture: Bool = true) {
         areaChanged(rect, display: display)
+        if usesArea, target == .area(displayID: display.id, rect: rect) {
+            settings?.rememberSelectedArea(rect, on: display)
+        }
         refreshSelection()
         if region == .scrolling {
             selectedScrollPoint = scrollPoint.flatMap { rect.contains($0) ? $0 : nil } ?? CGPoint(x: rect.midX, y: rect.midY)
         }
-        areaReleased(rect, display: display)
+        if allowsInstantCapture { areaReleased(rect, display: display) }
     }
 
     fileprivate func clicked(_ point: CGPoint, display: CaptureDisplay) {
@@ -712,15 +747,18 @@ final class CaptureUIController: NSObject {
         let rect = drawSelection()
         updateTextPreviews(rect: rect)
         editor.ocrEnabled = capturesText
-        if mode == .snapshot, region == .area, !captureOnRelease,
-           case .area(let id, let area) = target,
-           let overlay = overlays.first(where: { $0.display.id == id }), let root = overlay.layer {
-            editor.show(for: overlay.display, rect: area, in: root, avoiding: toolbar?.frame)
-        } else {
-            editor.clear()
+        if !hasDeferredAnnotationClear {
+            if mode == .snapshot, region == .area, !captureOnRelease,
+               case .area(let id, let area) = target,
+               let overlay = overlays.first(where: { $0.display.id == id }), let root = overlay.layer {
+                editor.show(for: overlay.display, rect: area, in: root, avoiding: toolbar?.frame)
+            } else {
+                editor.clear()
+            }
         }
         updateSizeControl()
         updateToolbar()
+        refreshCursor(at: pointerLocation, clearToolbarHover: false)
     }
 
     @discardableResult
@@ -815,14 +853,12 @@ final class CaptureUIController: NSObject {
     }
 
     private func updateToolbar() {
-        let confirmation = keymap?.configuration.binding(for: .confirmCapture).map { "\($0.displayString) to \(confirmTitle.lowercased())" }
+        let confirmation = shortcutHints[.confirmCapture].map { "\($0) to \(confirmTitle.lowercased())" }
             ?? "Choose \(confirmTitle) in Capture options"
         var shortcuts: [String] = []
-        if canChooseSnapshotDestination, let keymap {
+        if canChooseSnapshotDestination {
             for (action, label) in [(ShortcutAction.copyScreenshot, "Copy"), (.saveScreenshot, "Save")] {
-                if let binding = keymap.configuration.binding(for: action) {
-                    shortcuts.append("\(binding.displayString) \(label)")
-                }
+                if let hint = shortcutHints[action] { shortcuts.append("\(hint) \(label)") }
             }
         }
         let stagedHint = ([confirmation] + shortcuts).joined(separator: " · ")
@@ -852,7 +888,9 @@ final class CaptureUIController: NSObject {
     private func applyDimensions(_ size: CGSize) {
         guard case let .area(id, existing) = target, let display = overlays.first(where: { $0.display.id == id })?.display else { return }
         let rect = SelectionGeometry.resized(existing, size: size, within: display.frame)
+        guard rect != existing else { return }
         target = .area(displayID: id, rect: rect)
+        settings?.rememberSelectedArea(rect, on: display)
         if let point = selectedScrollPoint, !rect.contains(point) {
             selectedScrollPoint = CGPoint(x: rect.midX, y: rect.midY)
         }
@@ -997,28 +1035,37 @@ final class CaptureUIController: NSObject {
         updateShortcutHints()
     }
 
-    private func shortcutLabel(_ name: String, action: ShortcutAction) -> String {
-        guard let binding = keymap?.configuration.binding(for: action) else { return name }
-        return name + " · " + binding.displayString
-    }
+    private static let toolbarNavigation: [ShortcutAction] = [
+        .nextToolbarGroup, .previousToolbarGroup, .previousToolbarGroupAlternate,
+        .nextToolbarControl, .previousToolbarControl, .activateToolbarControl,
+    ]
 
     private func updateShortcutHints() {
-        for (action, button) in shortcutButtons {
-            button.focusHint = shortcutLabel(button.accessibilityLabel() ?? action.title, action: action)
-            button.shortcut = keymap?.configuration.binding(for: action)?.displayString
+        // Mode, target presence and keymap changes invalidate labels, not target motion.
+        let actions = Set(Array(shortcutButtons.keys) + Self.toolbarNavigation
+            + [.confirmCapture, .cancelCapture, .copyScreenshot, .saveScreenshot])
+        shortcutHints = [:]
+        for action in actions {
+            guard keymap != nil || Self.toolbarNavigation.contains(action),
+                  let binding = shortcutConfiguration.binding(for: action),
+                  overlayShortcut(for: binding) == action else { continue }
+            shortcutHints[action] = binding.displayString
         }
-        let navigation: [ShortcutAction] = [.nextToolbarGroup, .previousToolbarGroup, .previousToolbarGroupAlternate,
-                                            .nextToolbarControl, .previousToolbarControl, .activateToolbarControl]
-        let hints = navigation.compactMap { action in
-            shortcutConfiguration.binding(for: action).map { "\(action.title) · \($0.displayString)." }
+        for (action, button) in shortcutButtons {
+            let name = button.accessibilityLabel() ?? action.title
+            button.focusHint = shortcutHints[action].map { "\(name) · \($0)" } ?? name
+            button.shortcut = shortcutHints[action]
+        }
+        let hints = Self.toolbarNavigation.compactMap { action in
+            shortcutHints[action].map { "\(action.title) · \($0)." }
         }
         toolbar?.contentView?.setAccessibilityHelp((hints + ["Drag the toolbar to move it."]).joined(separator: " "))
+        overlays.forEach { updateAccessibilityHelp(for: $0) }
     }
 
     func refreshKeymap() {
         editor.keymap = keymap
         updateShortcutHints()
-        overlays.forEach { updateAccessibilityHelp(for: $0) }
         refreshSelection()
     }
 
@@ -1042,11 +1089,11 @@ final class CaptureUIController: NSObject {
     }
 
     private var confirmInstruction: String {
-        keymap?.configuration.binding(for: .confirmCapture).map { "press \($0.displayString)" } ?? "choose \(confirmTitle) in Capture options"
+        shortcutHints[.confirmCapture].map { "press \($0)" } ?? "choose \(confirmTitle) in Capture options"
     }
 
     private var cancelInstruction: String {
-        keymap?.configuration.binding(for: .cancelCapture).map { "press \($0.displayString)" } ?? "click Cancel"
+        shortcutHints[.cancelCapture].map { "press \($0)" } ?? "click Cancel"
     }
 
     private func updateAccessibilityHelp(for view: SelectionOverlayView) {
@@ -1060,26 +1107,90 @@ final class CaptureUIController: NSObject {
                                      confirmation: confirmInstruction, cancellation: cancelInstruction)
     }
 
-    /// Only overlay commands are handled here; application commands use the
-    /// application's monitor and global commands use the system hotkey registry.
+    private func overlayShortcut(for binding: ShortcutBinding) -> ShortcutAction? {
+        shortcutConfiguration.overlayAction(for: binding, mode: mode, hasSelection: target != nil)
+    }
+
+    private func captureShortcut(for binding: ShortcutBinding) -> ShortcutAction? {
+        overlayShortcut(for: binding)
+            ?? shortcutConfiguration.overlayFallback(for: binding, recordingBusy: !allowsRecording)
+    }
+
+    func claimsVirtualShortcut(_ binding: ShortcutBinding) -> Bool {
+        guard keymap?.isRecordingShortcut != true else { return false }
+        let configuration = shortcutConfiguration
+        // Admit candidate chords, not actions: earlier queued input can change the mode or target.
+        // A launcher is suspended during selection; never send its chord to the source app.
+        return ShortcutAction.allCases.contains {
+            ($0.scope == .overlay || $0.scope == .application || (keymap != nil && $0.overlayLaunch != nil))
+                && configuration.binding(for: $0) == binding
+        } || configuration.overlayFallback(for: binding, recordingBusy: true) != nil
+    }
+
+    func handleVirtualShortcut(_ binding: ShortcutBinding) {
+        guard !menuIsTracking, NSApp.modalWindow == nil, keymap?.isRecordingShortcut != true else { return }
+        if takingHoveredSnapshot {
+            if shortcutConfiguration.binding(for: .cancelCapture) == binding { onCancel?() }
+            else if shortcutConfiguration.binding(for: .stopCapture) == binding { keymap?.onAction?(.stopCapture) }
+            return
+        }
+        // Entering a native editor releases the tap; queued tap events are dropped by the session.
+        if let action = captureShortcut(for: binding) {
+            if Self.toolbarNavigation.contains(action) { useNativeInput() }
+            _ = performKeyboardShortcut(action, in: toolbar)
+        } else {
+            switch shortcutConfiguration.action(for: binding, in: .application) {
+            case .preferences: onOpenPreferences?()
+            case .keymap: onOpenKeymap?()
+            case .quit:
+                dismiss()
+                NSApp.terminate(nil)
+            default: break
+            }
+        }
+    }
+
+    /// Focused controls get first refusal, then exactly one capture shortcut is dispatched.
     func handleKeyEvent(_ event: NSEvent) -> Bool {
-        guard !menuIsTracking, NSApp.modalWindow == nil, !event.isARepeat,
-              keymap?.isRecordingShortcut != true else { return false }
+        guard !menuIsTracking, NSApp.modalWindow == nil, keymap?.isRecordingShortcut != true else { return false }
         if handleFocusedCaptureKeyEvent(event) { return true }
         if editor.isTyping || (event.window === sizeControl.window && sizeControl.isEditing) { return false }
         if let field = event.window?.firstResponder as? NSTextView, field.isEditable { return false }
-        let action = keymap?.action(for: event, in: .overlay)
-        let navigation = keymap == nil ? ShortcutBinding(event: event).flatMap { shortcutConfiguration.action(for: $0, in: .overlay) }
-            : action
-        if navigateToolbar(navigation, in: event.window) { return true }
-        guard let action else { return false }
+        let binding: ShortcutBinding
+        if event.isARepeat {
+            binding = ShortcutBinding(keyCode: event.keyCode, modifiers: event.modifierFlags)
+        } else if let chord = ShortcutBinding(event: event) {
+            binding = chord
+        } else { return false }
+        guard let action = captureShortcut(for: binding), keymap != nil || Self.toolbarNavigation.contains(action) else {
+            return false
+        }
         if action == .copyScreenshot || action == .saveScreenshot {
             guard let window = event.window, !(window.firstResponder is NSTextView),
                   window === toolbar || editor.isPaletteWindow(window) || overlays.contains(where: { $0.window === window }) else {
                 return false
             }
         }
-        return handleShortcut(action)
+        if event.isARepeat { return true }
+        if performKeyboardShortcut(action, in: event.window) { return true }
+        // An unavailable winner must still shadow any other command sharing the chord.
+        let configuration = shortcutConfiguration
+        return ShortcutAction.allCases.contains {
+            $0 != action && $0.scope == .overlay && configuration.binding(for: $0) == binding
+        } || (action.scope == .overlay && configuration.overlayFallback(for: binding, recordingBusy: !allowsRecording) != nil)
+    }
+
+    private func performKeyboardShortcut(_ action: ShortcutAction, in window: NSWindow?) -> Bool {
+        if Self.toolbarNavigation.contains(action) { return navigateToolbar(action, in: window) }
+        switch action {
+        case .previousArea:
+            handleShortcut(.selectLastArea)
+            return true
+        case .stopCapture, .restoreCapture:
+            keymap?.onAction?(action)
+            return true
+        default: return handleShortcut(action)
+        }
     }
 
     private func focusGroup(_ index: Int) {
@@ -1091,7 +1202,7 @@ final class CaptureUIController: NSObject {
         toolbar.makeFirstResponder(button)
     }
 
-    private func navigateToolbar(_ action: ShortcutAction?, in window: NSWindow?) -> Bool {
+    private func navigateToolbar(_ action: ShortcutAction, in window: NSWindow?) -> Bool {
         guard let toolbar, toolbar.isVisible, let window,
               window === toolbar || overlayPanels.contains(where: { $0 === window }) else { return false }
         var focused = window.firstResponder as? CaptureToolbarButton
@@ -1145,10 +1256,10 @@ final class CaptureUIController: NSObject {
             overlays.forEach { updateAccessibilityHelp(for: $0) }
             refreshSelection()
         case .undoAnnotation:
-            guard !capturesText, editor.canUndo else { return false }
+            guard !capturesText, !hasDeferredAnnotationClear, editor.canUndo else { return false }
             editor.undo()
         case .redoAnnotation:
-            guard !capturesText, editor.canRedo else { return false }
+            guard !capturesText, !hasDeferredAnnotationClear, editor.canRedo else { return false }
             editor.redo()
         case .copyScreenshot, .saveScreenshot:
             guard canChooseSnapshotDestination, !editor.isTyping,
@@ -1189,7 +1300,8 @@ final class CaptureUIController: NSObject {
     }
 
     private func assignShortcut(_ action: ShortcutAction, to item: NSMenuItem) {
-        guard let binding = keymap?.configuration.binding(for: action) else { return }
+        guard let binding = keymap?.configuration.binding(for: action),
+              action.scope == .application || overlayShortcut(for: binding) == action else { return }
         item.keyEquivalent = binding.menuKeyEquivalent
         item.keyEquivalentModifierMask = binding.modifierFlags
     }
@@ -1475,9 +1587,47 @@ private final class SelectionOverlayView: NSView {
     private var originalRect: CGRect?
     private var areaInteractionActive = false
     var isInteracting: Bool { areaInteractionActive }
+    private(set) var defersAnnotationClear = false
     private var proposedRect: CGRect?
     private var interaction: Interaction = .new
-    private enum Interaction { case new, move, resize(Int) }
+    private enum Interaction { case new, move(allowed: Bool), resize(Int) }
+
+    // Same order as handlePoints. In screen coordinates, minY is the bottom.
+    private static let resizeCursors: [NSCursor] = [
+        .bottomLeft, .bottom, .bottomRight, .right, .topRight, .top, .topLeft, .left
+    ].map { NSCursor.frameResize(position: $0, directions: .all) }
+
+    var dragCursor: NSCursor? {
+        guard areaInteractionActive else { return nil }
+        switch interaction {
+        case .new: return nil
+        case .move(let allowed): return allowed ? .closedHand : .crosshair
+        case .resize(let index): return Self.resizeCursors[index]
+        }
+    }
+
+    func areaCursor(at point: CGPoint) -> NSCursor {
+        guard !areaInteractionActive else { return .crosshair }
+        switch areaInteraction(at: point, in: selectedRect?.intersection(display.frame)) {
+        case .new: return .crosshair
+        case .move(let allowed): return allowed ? .openHand : .crosshair
+        case .resize(let index): return Self.resizeCursors[index]
+        }
+    }
+
+    private func areaInteraction(at point: CGPoint, in rect: CGRect?) -> Interaction {
+        guard let controller, controller.usesArea, controller.editor.tool == .select,
+              let rect, !rect.isNull else { return .new }
+        if let index = SelectionOverlayRenderer.handlePoints(in: rect).firstIndex(where: {
+            abs($0.x - point.x) <= 8 && abs($0.y - point.y) <= 8
+        }) { return .resize(index) }
+        guard rect.insetBy(dx: -5, dy: -5).contains(point) else { return .new }
+        if abs(point.x - rect.minX) <= 5 { return .resize(7) }
+        if abs(point.x - rect.maxX) <= 5 { return .resize(3) }
+        if abs(point.y - rect.minY) <= 5 { return .resize(1) }
+        if abs(point.y - rect.maxY) <= 5 { return .resize(5) }
+        return .move(allowed: rect.width < display.frame.width || rect.height < display.frame.height)
+    }
 
     init(frame: CGRect, display: CaptureDisplay, frozenFrame: CGImage?) {
         self.display = display
@@ -1497,10 +1647,10 @@ private final class SelectionOverlayView: NSView {
     // The toolbar is key when selection starts. Accept its first mouse-down
     // instead of consuming that click only to activate the overlay window.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
 
     func cancelInteraction() {
         areaInteractionActive = false
+        defersAnnotationClear = false
         originalRect = nil
         proposedRect = nil
     }
@@ -1552,15 +1702,19 @@ private final class SelectionOverlayView: NSView {
     }
 
     // activeAlways does not deliver cursorUpdate events; explicitly refresh on
-    // entry and movement even while the toolbar is the key window.
+    // entry and movement even while the toolbar is the key window. A blanket
+    // cursor rect would override the controller's hover and drag cursors.
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseExited(with event: NSEvent) { controller?.clearHoverArea() }
     override func mouseMoved(with event: NSEvent) {
-        controller?.refreshCursor(at: global(event))
-        controller?.pointerMoved(global(event), display: display)
+        let point = global(event)
+        controller?.pointerMoved(point, display: display)
+        controller?.refreshCursor(at: point)
     }
     override func mouseDown(with event: NSEvent) {
-        press(at: global(event), clickCount: event.clickCount, makeKey: true)
+        let point = global(event)
+        press(at: point, clickCount: event.clickCount, makeKey: true)
+        controller?.refreshCursor(at: point)
     }
 
     func press(at point: CGPoint, clickCount: Int, makeKey: Bool) {
@@ -1575,25 +1729,26 @@ private final class SelectionOverlayView: NSView {
         areaInteractionActive = true
         dragStart = point
         originalRect = selectedRect?.intersection(display.frame)
-        interaction = .new
-        if let rect = originalRect, !rect.isNull {
-            if let index = SelectionOverlayRenderer.handlePoints(in: rect).firstIndex(where: { abs($0.x - point.x) <= 8 && abs($0.y - point.y) <= 8 }) { interaction = .resize(index) }
-            else if rect.insetBy(dx: -5, dy: -5).contains(point) {
-                if abs(point.x - rect.minX) <= 5 { interaction = .resize(7) }
-                else if abs(point.x - rect.maxX) <= 5 { interaction = .resize(3) }
-                else if abs(point.y - rect.minY) <= 5 { interaction = .resize(1) }
-                else if abs(point.y - rect.maxY) <= 5 { interaction = .resize(5) }
-                else { interaction = .move }
-            }
-        }
+        interaction = areaInteraction(at: point, in: originalRect)
     }
-    override func mouseDragged(with event: NSEvent) { drag(to: global(event)) }
+    override func mouseDragged(with event: NSEvent) {
+        let point = global(event)
+        drag(to: point)
+        controller?.refreshCursor(at: point)
+    }
 
-    func drag(to point: CGPoint) {
+    func drag(to point: CGPoint, replacingVirtualTarget: Bool = false) {
         if controller?.editor.isDrawing == true { controller?.editor.drag(to: point); return }
         guard areaInteractionActive else { return }
-        if case .new = interaction, originalRect != nil {
-            controller?.editor.clear()
+        if case .move(false) = interaction { return }
+        if case .new = interaction, (originalRect != nil || replacingVirtualTarget), !defersAnnotationClear {
+            if replacingVirtualTarget {
+                // A native handoff can still discard this replacement and restore the original crop.
+                defersAnnotationClear = true
+                controller?.editor.hideDuringAdjustment()
+            } else {
+                controller?.editor.clear()
+            }
             originalRect = nil
         }
         if controller?.capturesText == true { controller?.clearTextPreviews() }
@@ -1602,7 +1757,11 @@ private final class SelectionOverlayView: NSView {
         updateDrag(to: point)
     }
 
-    override func mouseUp(with event: NSEvent) { release(at: global(event)) }
+    override func mouseUp(with event: NSEvent) {
+        let point = global(event)
+        release(at: point)
+        controller?.refreshCursor(at: point)
+    }
 
     func release(at point: CGPoint) {
         if controller?.editor.handlesPointerRelease == true { controller?.editor.end(at: point); return }
@@ -1610,22 +1769,41 @@ private final class SelectionOverlayView: NSView {
         // The release event can contain a newer pointer location than the final
         // drag event. Commit it synchronously before Return/capture can observe it.
         let moved = abs(point.x - dragStart.x) >= 2 || abs(point.y - dragStart.y) >= 2
-        if moved, case .new = interaction, originalRect != nil { controller?.editor.clear() }
+        if case .new = interaction, defersAnnotationClear || (moved && originalRect != nil) {
+            defersAnnotationClear = false
+            controller?.editor.clear()
+        }
         if !moved, let proposedRect {
             areaInteractionActive = false
             self.proposedRect = nil
             controller?.commitArea(proposedRect, display: display, scrollPoint: point)
             return
         }
-        if !moved, controller?.capturesText == true {
+        let adjustsExistingArea = switch interaction {
+        case .new, .move(false): false
+        case .move(true), .resize: true
+        }
+        if adjustsExistingArea, point == dragStart, let originalRect {
+            // A click within the handle's hit slop must not snap the edge to the pointer.
+            cancelInteraction()
+            if selectedRect != originalRect { controller?.areaChanged(originalRect, display: display) }
+            controller?.refreshSelection()
+            return
+        }
+        // A small move or resize can change an existing area without crossing the capture threshold.
+        let smallAdjustment = !moved && adjustsExistingArea
+        if !moved, !smallAdjustment, controller?.capturesText == true {
             areaInteractionActive = false
             return
         }
         let rect = updateDrag(to: point)
         areaInteractionActive = false
         proposedRect = nil
-        if moved, let rect { controller?.commitArea(rect, display: display) }
-        else { controller?.refreshSelection() }
+        if let rect, moved || (smallAdjustment && rect != originalRect) {
+            controller?.commitArea(rect, display: display, allowsInstantCapture: moved)
+        } else {
+            controller?.refreshSelection()
+        }
     }
 
     @discardableResult
@@ -1634,8 +1812,8 @@ private final class SelectionOverlayView: NSView {
         var rect: CGRect
         switch interaction {
         case .new: rect = SelectionGeometry.rectangle(from: dragStart, to: point, within: display.frame)
-        case .move:
-            guard let originalRect else { return nil }
+        case .move(let allowed):
+            guard allowed, let originalRect else { return nil }
             rect = SelectionGeometry.moved(originalRect, delta: CGSize(width: point.x - dragStart.x, height: point.y - dragStart.y), within: display.frame)
         case .resize(let index):
             guard let originalRect else { return nil }

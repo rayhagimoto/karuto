@@ -10,11 +10,11 @@ The capture toolbar saves the selected region, timer, and Instant Capture separa
 
 `ShortcutAction` is the single registry for stable action IDs, titles, scope, and default bindings. `ShortcutBinding` stores a physical key code and normalized Command/Control/Option/Shift flags. Labels use the active keyboard layout. Return and keypad Enter are normalized to the same configurable binding; repeat and modifier-only events cannot trigger actions.
 
-| Context | Actions | Assigned defaults |
+| Command group | Actions | Assigned defaults |
 | --- | --- | --- |
-| Global | Open toolbar, open Area, Window, Fullscreen, Scrolling, or Screen Recording, previous area, restore last capture, stop capture | Open toolbar: Control–Shift–2 |
+| Registered with macOS | Open toolbar, Open with Last Selection, open Area, Window, Fullscreen, Scrolling, or Screen Recording, previous area, restore last capture, stop capture | Open toolbar: Control–Shift–2 |
 | Karuto active, including overlay | Preferences, keyboard shortcuts, close Preferences, quit | Command–comma, Command–Option–comma, Command–W, Command–Q |
-| Capture selection | Confirm, cancel, select last region, undo/redo annotation, Instant Capture, Freeze Display, OCR, capture mode, region, three-second timer toggle | Return, Escape, Command–R, Command–Z, Command–Shift–Z respectively for the first five actions |
+| Capture selection | Confirm, cancel, select last captured area, undo/redo annotation, Instant Capture, Freeze Display, OCR, capture mode, region, three-second timer toggle | Return, Escape, Command–R, Command–Z, Command–Shift–Z respectively for the first five actions |
 | Capture regions | Area, Fullscreen, Window, Scrolling | 1, 2, 3, 4 |
 | Capture toolbar | Move between groups or controls, activate the focused control | Up/Down, Left/Right, Space. Shift–Tab is an alternate for the previous group |
 | Annotation text editor | Alignment, formatting, text editing, confirm, finish, insert line break | Command–Shift–L/E/R for alignment, Command–B/I/U for formatting, Return to confirm, Escape to finish, Shift–Return for a line break |
@@ -36,13 +36,13 @@ Search in **Settings → Keyboard Shortcuts** by command, group, or assigned key
 
 To use **Command–Shift–4** for **Open area capture**, first disable the matching macOS shortcut in **System Settings → Keyboard → Keyboard Shortcuts → Screenshots**, then record it in Karuto. Both the first-launch guide and **Settings → Keyboard Shortcuts** link to macOS Keyboard settings.
 
-Focused editors get the first chance to handle their shortcuts. Recognized text, selection dimensions, annotation text, and manual scrolling can reuse chords in their own contexts. Global shortcuts and duplicates within overlapping contexts still conflict. `KeymapController` validates proposed changes, acquires new global registrations, then commits the configuration and updates UI/menu labels. `GlobalShortcut` retains unchanged registrations and rolls back newly acquired registrations if any addition fails. A failed edit does not overwrite saved bindings. Global registration failure can be repaired through the GUI without restarting.
+The same key combination can be reused across compatible contexts. When both actions apply, the more specific one wins; focused editors get first chance. Karuto rejects duplicates within a context and some overlapping assignments between contexts. `KeymapController` validates proposed changes, acquires new global registrations, then commits the configuration and updates UI/menu labels. `GlobalShortcut` retains unchanged registrations and rolls back newly acquired registrations if any addition fails. A failed edit does not overwrite saved bindings. Global registration failure can be repaired through the GUI without restarting.
 
 ## Recording and dispatch
 
 The Preferences editor temporarily unregisters global hotkeys while recording a replacement, allowing an existing global chord to be recorded. Its event monitor consumes input before normal app dispatch. A visible Cancel Recording button allows Escape itself to be assigned. Leaving the section, closing the window, or losing focus ends recording and restores registrations; restoration errors are reported.
 
-Carbon dispatches global actions. The application monitor dispatches application actions. The overlay monitor dispatches overlay actions. Each route checks its context and avoids duplicate handling. Native popup menus own their keys while tracking; recording setup owns confirm/cancel while modal. The menus and buttons remain usable if all bindings are cleared.
+Carbon dispatches registered hotkeys. Karuto updates registrations as capture starts and ends so the same keys can work in the overlay. The application and overlay monitors handle local shortcuts and avoid duplicate dispatch. Native popup menus own their keys while tracking; recording setup owns confirm/cancel while modal. The menus and buttons remain usable if all bindings are cleared.
 
 ## Adding a command
 

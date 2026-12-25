@@ -261,7 +261,8 @@ struct UICursorTests {
         #expect(regionHighlight.frame == window.frame)
         #expect(window.accessibilityValue() as? Int == 1)
         #expect(area.shortcut == keymap.configuration.binding(for: .areaMode)?.displayString)
-        #expect(window.shortcut == nil)
+        #expect(window.shortcut == keymap.configuration.binding(for: .windowMode)?.displayString)
+        #expect(window.shortcut != keymap.configuration.binding(for: .openWindowCapture)?.displayString)
         try keymap.update(action: .areaMode, binding: ShortcutBinding(keyCode: 19, modifiers: .shift))
         controller.refreshKeymap()
         #expect(area.shortcut == keymap.configuration.binding(for: .areaMode)?.displayString)
@@ -411,6 +412,283 @@ struct UICursorTests {
         controller.dismiss()
         view.mouseMoved(with: moved)
         #expect(NSCursor.current === NSCursor.arrow)
+    }
+
+    @Test func recordingAreaCursorsMatchPressTargetsAndStayWithThePressedDisplay() throws {
+        _ = NSApplication.shared
+        let screen = CGRect(x: -1200, y: 200, width: 600, height: 600)
+        let display = CaptureDisplay(id: 76, name: "Pressed canvas", frame: screen, scale: 1)
+        let neighbor = CaptureDisplay(id: 77, name: "Adjacent canvas", frame: screen.offsetBy(dx: 600, dy: 0), scale: 1)
+        let controller = CaptureUIController()
+        controller.loadPreferences(mode: .screenRecording)
+        let canvas = controller.makeSelectionOverlay(for: display)
+        let otherCanvas = controller.makeSelectionOverlay(for: neighbor)
+        let panel = CapturePanel(contentRect: screen)
+        let otherPanel = CapturePanel(contentRect: neighbor.frame)
+        panel.contentView = canvas
+        otherPanel.contentView = otherCanvas
+        defer { controller.dismiss(); panel.close(); otherPanel.close() }
+
+        let rect = CGRect(x: -1050, y: 430, width: 240, height: 150)
+        let across = CGPoint(x: neighbor.frame.midX, y: rect.midY)
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let topRight = CGPoint(x: rect.maxX, y: rect.maxY)
+        func selectCrop() throws {
+            try sendMouse(.leftMouseDown, to: canvas, at: rect.origin)
+            try sendMouse(.leftMouseUp, to: canvas, at: topRight)
+        }
+        try selectCrop()
+
+        let targets: [(CGPoint, NSCursor.FrameResizePosition)] = [
+            (rect.origin, .bottomLeft),
+            (CGPoint(x: rect.midX, y: rect.minY), .bottom),
+            (CGPoint(x: rect.maxX, y: rect.minY), .bottomRight),
+            (CGPoint(x: rect.maxX, y: rect.midY), .right),
+            (CGPoint(x: rect.maxX, y: rect.maxY), .topRight),
+            (CGPoint(x: rect.midX, y: rect.maxY), .top),
+            (CGPoint(x: rect.minX, y: rect.maxY), .topLeft),
+            (CGPoint(x: rect.minX, y: rect.midY), .left),
+            (CGPoint(x: rect.minX + 3, y: rect.minY + 7), .bottomLeft), // Handle wins over left edge.
+            (CGPoint(x: rect.minX - 7, y: rect.maxY + 7), .topLeft), // Handle extends past the edge band.
+            (CGPoint(x: rect.minX + 3, y: rect.minY + 24), .left),
+            (CGPoint(x: rect.maxX - 3, y: rect.minY + 24), .right),
+            (CGPoint(x: rect.minX + 24, y: rect.minY + 3), .bottom),
+            (CGPoint(x: rect.minX + 24, y: rect.maxY - 3), .top),
+        ]
+        for (point, position) in targets {
+            let expected = NSCursor.frameResize(position: position, directions: .all)
+            let image = try #require(expected.image.tiffRepresentation)
+            try sendMouse(.mouseMoved, to: canvas, at: point)
+            #expect(NSCursor.current.image.tiffRepresentation == image)
+            try sendMouse(.leftMouseDown, to: canvas, at: point)
+            try sendMouse(.mouseMoved, to: otherCanvas, at: across)
+            #expect(NSCursor.current.image.tiffRepresentation == image)
+            #expect(controller.handleShortcut(.cancelCapture))
+            try selectCrop()
+        }
+        try sendMouse(.leftMouseDown, to: canvas, at: topRight)
+        try sendMouse(.leftMouseDragged, to: canvas, at: across)
+        let diagonal = try #require(NSCursor.frameResize(position: .topRight, directions: .all).image.tiffRepresentation)
+        #expect(NSCursor.current.image.tiffRepresentation == diagonal)
+        try sendMouse(.leftMouseUp, to: canvas, at: across)
+        #expect(NSCursor.current === NSCursor.crosshair)
+        #expect(controller.handleShortcut(.cancelCapture))
+        try selectCrop()
+
+        try sendMouse(.mouseMoved, to: canvas, at: center)
+        #expect(NSCursor.current === NSCursor.openHand)
+        try sendMouse(.leftMouseDown, to: canvas, at: center)
+        #expect(NSCursor.current === NSCursor.closedHand)
+        try sendMouse(.leftMouseUp, to: canvas, at: center)
+        #expect(NSCursor.current === NSCursor.openHand)
+        try sendMouse(.leftMouseDown, to: canvas, at: center)
+        try sendMouse(.leftMouseDragged, to: canvas, at: across)
+        panel.resetCursorRects()
+        otherPanel.resetCursorRects()
+        #expect(NSCursor.current === NSCursor.closedHand)
+        try sendMouse(.leftMouseUp, to: canvas, at: across)
+        #expect(NSCursor.current === NSCursor.crosshair)
+    }
+
+    @Test func stationaryCursorFollowsRestoredAreaAnnotationToolsAndCancel() throws {
+        _ = NSApplication.shared
+        let pointer = NSEvent.mouseLocation
+        let screen = CGRect(x: pointer.x - 500, y: pointer.y - 400, width: 1000, height: 800)
+        let display = CaptureDisplay(id: 78, name: "Stationary cursor", frame: screen, scale: 1)
+        let controller = CaptureUIController()
+        defer { controller.dismiss() }
+        controller.present(catalog: CaptureCatalog(displays: [display], windows: []))
+        let canvas = try #require(NSApp.windows.flatMap { descendants($0.contentView) }.first {
+            $0.accessibilityLabel() == "Capture selection on Stationary cursor"
+        })
+        let rect = CGRect(x: pointer.x - 100, y: pointer.y - 70, width: 200, height: 140)
+        controller.previousArea = { (.area(displayID: display.id, rect: rect), screen) }
+        #expect(NSCursor.current === NSCursor.crosshair)
+        #expect(controller.handleShortcut(.selectLastArea))
+        #expect(NSCursor.current === NSCursor.openHand)
+        NSCursor.arrow.set()
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        #expect(NSCursor.current === NSCursor.openHand)
+        controller.editor.select(.pen)
+        #expect(NSCursor.current === NSCursor.crosshair)
+        controller.editor.select(.text)
+        #expect(NSCursor.current === NSCursor.iBeam)
+        controller.editor.select(.select)
+        #expect(NSCursor.current === NSCursor.openHand)
+        #expect(controller.handleShortcut(.fullscreenMode))
+        #expect(NSCursor.current === NSCursor.crosshair)
+        #expect(controller.handleShortcut(.selectLastArea))
+        try sendMouse(.leftMouseDown, to: canvas, at: pointer)
+        #expect(NSCursor.current === NSCursor.closedHand)
+        #expect(controller.handleShortcut(.cancelCapture))
+        #expect(NSCursor.current === NSCursor.crosshair)
+        try sendMouse(.leftMouseUp, to: canvas, at: pointer)
+        #expect(NSCursor.current === NSCursor.crosshair)
+    }
+
+    @Test func fullDisplayCropDoesNotPanButStillResizes() throws {
+        _ = NSApplication.shared
+        let screen = CGRect(x: -1200, y: 200, width: 600, height: 600)
+        let display = CaptureDisplay(id: 79, name: "Full crop", frame: screen, scale: 1)
+        let controller = CaptureUIController()
+        let canvas = controller.makeSelectionOverlay(for: display)
+        let panel = CapturePanel(contentRect: screen)
+        panel.contentView = canvas
+        defer { controller.dismiss(); panel.close() }
+        var captured: CaptureTarget?
+        controller.onCapture = { _, _, target, _, _ in captured = target }
+
+        try sendMouse(.leftMouseDown, to: canvas, at: screen.origin)
+        try sendMouse(.leftMouseUp, to: canvas, at: CGPoint(x: screen.maxX, y: screen.maxY))
+        let center = CGPoint(x: screen.midX, y: screen.midY)
+        let destination = CGPoint(x: center.x + 40, y: center.y + 50)
+        try sendMouse(.mouseMoved, to: canvas, at: center)
+        #expect(NSCursor.current === NSCursor.crosshair)
+        try sendMouse(.leftMouseDown, to: canvas, at: center)
+        #expect(NSCursor.current === NSCursor.crosshair)
+        try sendMouse(.leftMouseUp, to: canvas, at: center)
+        #expect(NSCursor.current === NSCursor.crosshair)
+        #expect(captured == nil)
+        try sendMouse(.leftMouseDown, to: canvas, at: center)
+        try sendMouse(.leftMouseDragged, to: canvas, at: destination)
+        #expect(NSCursor.current === NSCursor.crosshair)
+        try sendMouse(.leftMouseUp, to: canvas, at: destination)
+
+        let edge = CGPoint(x: screen.minX, y: screen.midY)
+        let inset = CGPoint(x: edge.x + 50, y: edge.y)
+        try sendMouse(.mouseMoved, to: canvas, at: edge)
+        let horizontal = try #require(NSCursor.frameResize(position: .left, directions: .all).image.tiffRepresentation)
+        #expect(NSCursor.current.image.tiffRepresentation == horizontal)
+        try sendMouse(.leftMouseDown, to: canvas, at: edge)
+        try sendMouse(.leftMouseUp, to: canvas, at: inset)
+        try sendMouse(.mouseMoved, to: canvas, at: center)
+        #expect(NSCursor.current === NSCursor.openHand) // Height fills the display; horizontal movement is possible.
+        #expect(captured == nil)
+        #expect(controller.handleShortcut(.confirmCapture))
+        #expect(captured == .area(displayID: display.id, rect: CGRect(x: inset.x, y: screen.minY, width: 550, height: 600)))
+    }
+
+    @Test func virtualHandoffClearsTheLatchedCursorAndDiscardsUnfinishedGestures() throws {
+        _ = NSApplication.shared
+        let suite = "KarutoVirtualHandoffTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let screen = CGRect(x: -1200, y: 200, width: 600, height: 600)
+        let display = CaptureDisplay(id: 80, name: "Handoff", frame: screen, scale: 1)
+        let controller = CaptureUIController(settings: settings)
+        controller.instantCapture = false
+        let canvas = controller.makeSelectionOverlay(for: display)
+        let panel = CapturePanel(contentRect: screen)
+        panel.contentView = canvas
+        defer { controller.dismiss(); panel.close() }
+        var captured: CaptureTarget?
+        controller.onCapture = { _, _, target, _, _ in captured = target }
+
+        let crop = CGRect(x: -1100, y: 300, width: 200, height: 140)
+        let interior = CGPoint(x: crop.midX, y: crop.midY)
+        let moved = CGPoint(x: interior.x + 180, y: interior.y + 110)
+        controller.handleVirtualInput(.pressed(clickCount: 1), at: crop.origin)
+        controller.handleVirtualInput(.released, at: CGPoint(x: crop.maxX, y: crop.maxY))
+        controller.handleVirtualInput(.pressed(clickCount: 1), at: interior)
+        controller.handleVirtualInput(.dragged, at: moved)
+        controller.refreshCursor(at: moved)
+        #expect(NSCursor.current === NSCursor.closedHand)
+
+        controller.cancelVirtualPressForHandoff()
+        controller.handleVirtualInput(.released, at: moved) // A queued tap release is harmless.
+        try sendMouse(.leftMouseUp, to: canvas, at: moved) // So is a native release without a new press.
+        #expect(NSCursor.current === NSCursor.crosshair)
+        controller.refreshCursor(at: interior)
+        #expect(NSCursor.current === NSCursor.openHand)
+        #expect(settings.lastSelectedArea?.rect == crop)
+        #expect(captured == nil)
+
+        controller.editor.select(.pen)
+        controller.handleVirtualInput(.pressed(clickCount: 1), at: interior)
+        #expect(controller.editor.isDrawing)
+        controller.cancelVirtualPressForHandoff()
+        #expect(!controller.editor.isDrawing)
+        #expect(controller.editor.marks.isEmpty)
+        #expect(controller.handleShortcut(.confirmCapture))
+        #expect(captured == .area(displayID: display.id, rect: crop))
+    }
+
+    enum ReplacementFinish: CaseIterable { case handoff, release, confirm }
+
+    @Test(arguments: ReplacementFinish.allCases, [false, true])
+    func virtualReplacementOnlyKeepsOldAnnotationsAfterHandoff(finish: ReplacementFinish, onOtherDisplay: Bool) {
+        _ = NSApplication.shared
+        let screen = CGRect(x: -1200, y: 200, width: 600, height: 600)
+        let display = CaptureDisplay(id: 81, name: "Replacement", frame: screen, scale: 1)
+        let neighbor = CaptureDisplay(id: 82, name: "Replacement neighbor", frame: screen.offsetBy(dx: screen.width, dy: 0), scale: 1)
+        let controller = CaptureUIController()
+        _ = controller.makeSelectionOverlay(for: display)
+        if onOtherDisplay { _ = controller.makeSelectionOverlay(for: neighbor) }
+        defer { controller.dismiss() }
+        var capturedTarget: CaptureTarget?
+        var capturedMarks: [AreaAnnotation] = []
+        controller.onCapture = { _, _, target, marks, _ in
+            capturedTarget = target
+            capturedMarks = marks
+        }
+
+        let original = CGRect(x: -1100, y: 300, width: 200, height: 140)
+        controller.handleVirtualInput(.pressed(clickCount: 1), at: original.origin)
+        controller.handleVirtualInput(.released, at: CGPoint(x: original.maxX, y: original.maxY))
+        let inkStart = CGPoint(x: original.midX, y: original.midY)
+        let inkEnd = CGPoint(x: inkStart.x + 10, y: inkStart.y + 12)
+        controller.editor.select(.pen)
+        controller.handleVirtualInput(.pressed(clickCount: 1), at: inkStart)
+        controller.handleVirtualInput(.dragged, at: inkEnd)
+        controller.handleVirtualInput(.released, at: inkEnd)
+        controller.editor.select(.select)
+        let originalMarks = controller.editor.marks
+        #expect(originalMarks.count == 1)
+
+        let replacementDisplay = onOtherDisplay ? neighbor : display
+        let replacement = CGRect(x: replacementDisplay.frame.minX + 380, y: 500, width: 140, height: 130)
+        let end = CGPoint(x: replacement.maxX, y: replacement.maxY)
+        controller.handleVirtualInput(.pressed(clickCount: 1), at: replacement.origin)
+        controller.handleVirtualInput(.dragged, at: end)
+        controller.refreshKeymap() // A refresh during the preview must not rebase the old ink.
+        #expect(!controller.handleShortcut(.undoAnnotation))
+
+        switch finish {
+        case .handoff:
+            controller.cancelVirtualPressForHandoff()
+            controller.handleVirtualInput(.released, at: end)
+            #expect(controller.editor.marks == originalMarks)
+            #expect(controller.handleShortcut(.undoAnnotation))
+            #expect(controller.editor.marks.isEmpty)
+            #expect(controller.handleShortcut(.redoAnnotation))
+            #expect(controller.editor.marks == originalMarks)
+        case .release:
+            controller.handleVirtualInput(.released, at: end)
+            #expect(controller.editor.marks.isEmpty)
+            #expect(!controller.editor.canUndo)
+        case .confirm: break
+        }
+        #expect(capturedTarget == nil)
+        #expect(controller.handleShortcut(.confirmCapture))
+        let expectedTarget = finish == .handoff ? CaptureTarget.area(displayID: display.id, rect: original)
+            : .area(displayID: replacementDisplay.id, rect: replacement)
+        #expect(capturedTarget == expectedTarget)
+        #expect(capturedMarks == (finish == .handoff ? originalMarks : []))
+    }
+
+    private func sendMouse(_ type: NSEvent.EventType, to view: NSView, at point: CGPoint) throws {
+        let window = try #require(view.window)
+        let event = try #require(NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: point),
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+            clickCount: type == .mouseMoved ? 0 : 1, pressure: 0))
+        switch type {
+        case .mouseMoved: view.mouseMoved(with: event)
+        case .leftMouseDown: view.mouseDown(with: event)
+        case .leftMouseDragged: view.mouseDragged(with: event)
+        case .leftMouseUp: view.mouseUp(with: event)
+        default: Issue.record("Unexpected mouse event")
+        }
     }
 
     private func descendants(_ view: NSView?) -> [NSView] {

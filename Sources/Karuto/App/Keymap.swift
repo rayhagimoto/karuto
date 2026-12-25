@@ -5,14 +5,42 @@ import Carbon
 enum ShortcutScope: String, Codable, Sendable {
     case global, application, overlay, textEditing, recognizedText, selectionDimensions, manualScroll
 
-    func conflicts(with other: Self) -> Bool {
+    fileprivate func legacyConflicts(with other: Self) -> Bool {
         self == .global || other == .global || self == other
             || (self == .application && other == .overlay) || (self == .overlay && other == .application)
     }
 }
 
+private enum ShortcutContext: String {
+    case background = "Background"
+    case inProgress = "Capture in progress"
+    case application = "While Karuto is active"
+    case overlay = "All overlays"
+    case snapshot = "Snapshot overlay"
+    case selection = "Snapshot selection"
+    case recordingSetup = "Recording overlay"
+    case textEditing = "Annotation text editor"
+    case recognizedText = "Recognized text"
+    case selectionDimensions = "Selection dimensions"
+    case manualScroll = "Manual scrolling capture"
+
+    func conflicts(with other: Self) -> Bool {
+        if self == other { return true }
+        if self == .application { return other.overlapsApplication }
+        if other == .application { return overlapsApplication }
+        return (self == .inProgress && other == .manualScroll) || (self == .manualScroll && other == .inProgress)
+    }
+
+    private var overlapsApplication: Bool {
+        switch self {
+        case .background, .inProgress, .overlay, .snapshot, .selection, .recordingSetup: true
+        default: false
+        }
+    }
+}
+
 enum ShortcutAction: String, CaseIterable, Codable, Sendable {
-    case openCapture, openAreaCapture, openWindowCapture, openFullscreenCapture, openScrollingCapture, openScreenRecording
+    case openCapture, openLastArea, openAreaCapture, openWindowCapture, openFullscreenCapture, openScrollingCapture, openScreenRecording
     case previousArea, restoreCapture, stopCapture
     case preferences, keymap, closePreferences, quit
     case confirmCapture, cancelCapture, toggleInstantCapture, toggleFreezeDisplay, toggleOCR
@@ -32,7 +60,7 @@ enum ShortcutAction: String, CaseIterable, Codable, Sendable {
 
     var overlayLaunch: (mode: CaptureMode, region: CaptureRegion?)? {
         switch self {
-        case .openCapture: (.snapshot, nil)
+        case .openCapture, .openLastArea: (.snapshot, nil)
         case .openAreaCapture: (.snapshot, .area)
         case .openWindowCapture: (.snapshot, .window)
         case .openFullscreenCapture: (.snapshot, .fullscreen)
@@ -55,20 +83,29 @@ enum ShortcutAction: String, CaseIterable, Codable, Sendable {
         default: .overlay
         }
     }
-    var group: String {
+    fileprivate var context: ShortcutContext {
         switch scope {
-        case .global: "Anywhere on your Mac"
-        case .application: "While Karuto is active"
-        case .overlay: "Capture overlay"
-        case .textEditing: "Annotation text editor"
-        case .recognizedText: "Recognized text"
-        case .selectionDimensions: "Selection dimensions"
-        case .manualScroll: "Manual scrolling capture"
+        case .global: self == .stopCapture ? .inProgress : .background
+        case .application: .application
+        case .overlay:
+            switch self {
+            case .selectLastArea, .toggleFreezeDisplay, .toggleOCR, .scrollingMode, .recordingMode: .snapshot
+            case .copyScreenshot, .saveScreenshot, .undoAnnotation, .redoAnnotation: .selection
+            case .snapshotMode: .recordingSetup
+            default: .overlay
+            }
+        case .textEditing: .textEditing
+        case .recognizedText: .recognizedText
+        case .selectionDimensions: .selectionDimensions
+        case .manualScroll: .manualScroll
         }
     }
+    /// Displayed and searched only in Keyboard Shortcuts settings.
+    var group: String { context.rawValue }
     var title: String {
         switch self {
         case .openCapture: "Open capture toolbar"
+        case .openLastArea: "Open with Last Selection"
         case .openAreaCapture: "Open area capture"
         case .openWindowCapture: "Open window capture"
         case .openFullscreenCapture: "Open fullscreen capture"
@@ -266,11 +303,34 @@ struct KeymapConfiguration: Codable, Equatable, Sendable {
         result.assignments[action.rawValue] = Assignment(binding: binding)
         return result
     }
+    /// Exact routing lookup for application and focused controls. Overlay and Carbon routing need their active contexts.
     func action(for binding: ShortcutBinding, in scope: ShortcutScope) -> ShortcutAction? {
         ShortcutAction.allCases.first { $0.scope == scope && self.binding(for: $0) == binding }
     }
+    func overlayAction(for binding: ShortcutBinding, mode: CaptureMode, hasSelection: Bool) -> ShortcutAction? {
+        let contexts: [ShortcutContext] = switch mode {
+        case .snapshot: hasSelection ? [.selection, .snapshot, .overlay] : [.snapshot, .overlay]
+        case .screenRecording: [.recordingSetup, .overlay]
+        }
+        for context in contexts {
+            if let action = ShortcutAction.allCases.first(where: { $0.context == context && self.binding(for: $0) == binding }) {
+                return action
+            }
+        }
+        return nil
+    }
+    func overlayFallback(for binding: ShortcutBinding, recordingBusy: Bool) -> ShortcutAction? {
+        let choices: [ShortcutAction] = recordingBusy ? [.stopCapture, .previousArea, .restoreCapture]
+            : [.previousArea, .restoreCapture, .stopCapture]
+        return choices.first { self.binding(for: $0) == binding }
+    }
     /// Existing custom shortcuts take precedence over newly introduced defaults.
-    func adoptingNewDefaults() -> Self {
+    func adoptingNewDefaults() -> Self { resolvingLegacyDefaults(preserve: false) }
+
+    /// Record intentional sharing so reopening v1 data does not treat it as a legacy omission.
+    func preservingSharedDefaults() -> Self { resolvingLegacyDefaults(preserve: true) }
+
+    private func resolvingLegacyDefaults(preserve: Bool) -> Self {
         var result = self
         let editorActions = [ShortcutAction.selectLastArea, .undoAnnotation, .redoAnnotation, .copyScreenshot, .saveScreenshot,
                              .toggleOCR, .toggleCaptureMode, .toggleToolbarVisibility, .nextToolbarGroup, .previousToolbarGroup,
@@ -280,10 +340,10 @@ struct KeymapConfiguration: Codable, Equatable, Sendable {
         for action in editorActions {
             guard assignments[action.rawValue] == nil, let binding = action.defaultBinding,
                   assignments.contains(where: { name, assignment in
-                      guard let other = ShortcutAction(rawValue: name) else { return false }
-                      return assignment.binding == binding && action.scope.conflicts(with: other.scope)
+                      guard let other = ShortcutAction(rawValue: name), other != .openLastArea else { return false }
+                      return assignment.binding == binding && action.scope.legacyConflicts(with: other.scope)
                   }) else { continue }
-            result = result.setting(nil, for: action)
+            result = result.setting(preserve ? binding : nil, for: action)
         }
         return result
     }
@@ -296,17 +356,23 @@ struct KeymapConfiguration: Codable, Equatable, Sendable {
             if (action.scope == .global || action.scope == .application) && !binding.hasCommandModifier {
                 throw KeymapError.modifierRequired
             }
-            if let previous = used[binding]?.first(where: { action.scope.conflicts(with: $0.scope) }) {
+            if let previous = used[binding]?.first(where: { action.context.conflicts(with: $0.context) }) {
                 throw KeymapError.conflict(previous, action)
             }
             used[binding, default: []].append(action)
         }
         return self
     }
-    var globalBindings: [ShortcutAction: ShortcutBinding] {
-        Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.filter { $0.scope == .global }.compactMap { action in
-            binding(for: action).map { (action, $0) }
-        })
+    func globalBindings(background: Bool, inProgress: Bool) -> [ShortcutAction: ShortcutBinding] {
+        let stop = inProgress ? binding(for: .stopCapture) : nil
+        var bindings: [ShortcutAction: ShortcutBinding] = [:]
+        if background {
+            for action in ShortcutAction.allCases where action.context == .background {
+                if let binding = binding(for: action), binding != stop { bindings[action] = binding }
+            }
+        }
+        bindings[.stopCapture] = stop
+        return bindings
     }
 }
 
@@ -319,7 +385,7 @@ enum KeymapError: LocalizedError {
         case .invalidBinding: "Choose a key with optional Command, Control, Option, or Shift modifiers."
         case .modifierRequired: "App and system-wide shortcuts need Command, Control, or Option to avoid intercepting typing."
         case .unsupportedVersion: "This keyboard configuration was saved by a newer version of Karuto."
-        case .conflict(let first, let second): "That shortcut is already assigned to \(first.title). Clear it before assigning \(second.title)."
+        case .conflict(let first, let second): "The same shortcut cannot be used for “\(first.title)” and “\(second.title)” in these contexts. Choose a different shortcut or clear one of these bindings."
         case .unavailable(let action): "The shortcut for \(action.title) could not be registered. Another app or macOS may already use it. Your saved shortcuts have not changed."
         }
     }
@@ -331,23 +397,57 @@ final class KeymapController {
     private let global: GlobalShortcut
     private(set) var configuration: KeymapConfiguration
     private(set) var isRecordingShortcut = false
+    private var suspendedGlobalBindings: Set<ShortcutBinding> = []
     private var started = false
+    private var background = true
+    private var inProgress = false
+    private var reportedRegistrationError: String?
     var onAction: ((ShortcutAction) -> Void)?
     var onChange: (() -> Void)?
+    var onGlobalRegistrationChange: (() -> Void)?
     var onError: ((Error) -> Void)?
 
     init(settings: AppSettings, global: GlobalShortcut = GlobalShortcut()) {
         self.settings = settings
         self.global = global
         configuration = settings.keymap
-        global.onAction = { [weak self] in self?.onAction?($0) }
+        global.onAction = { [weak self] action in
+            guard let self, !isRecordingShortcut else { return }
+            onAction?(action)
+        }
     }
     func start() throws {
         started = true
-        try global.replace(with: configuration.globalBindings)
+        guard !isRecordingShortcut else { return }
+        try reconcileGlobalBindings()
     }
-    var activeCaptureShortcut: ShortcutBinding? {
-        global.isRegistered(.openCapture) ? configuration.binding(for: .openCapture) : nil
+    func setGlobalContexts(background: Bool, inProgress: Bool) {
+        self.background = background
+        self.inProgress = inProgress
+        guard started, !isRecordingShortcut else { return }
+        do { try reconcileGlobalBindings() }
+        catch { reportRegistrationError(error) }
+    }
+    private func reconcileGlobalBindings() throws {
+        defer { onGlobalRegistrationChange?() }
+        try global.replace(with: globalBindings(for: configuration), atomically: false)
+        reportedRegistrationError = nil
+    }
+    private func globalBindings(for configuration: KeymapConfiguration) -> [ShortcutAction: ShortcutBinding] {
+        configuration.globalBindings(background: background, inProgress: inProgress)
+    }
+    private func reportRegistrationError(_ error: Error) {
+        let message = error.localizedDescription
+        guard message != reportedRegistrationError else { return }
+        reportedRegistrationError = message
+        onError?(error)
+    }
+    var hasUnavailableGlobalShortcut: Bool {
+        started && !isRecordingShortcut && globalBindings(for: configuration).keys.contains { !global.isRegistered($0) }
+    }
+    var activeCaptureShortcut: ShortcutBinding? { registeredGlobalBinding(for: .openCapture) }
+    func registeredGlobalBinding(for action: ShortcutAction) -> ShortcutBinding? {
+        global.isRegistered(action) ? configuration.binding(for: action) : nil
     }
     func update(action: ShortcutAction, binding: ShortcutBinding?) throws {
         try apply(configuration.setting(binding, for: action))
@@ -355,24 +455,43 @@ final class KeymapController {
     func resetDefaults() throws { try apply(KeymapConfiguration()) }
     private func apply(_ candidate: KeymapConfiguration) throws {
         let candidate = try candidate.validated()
-        // Acquire new global registrations before releasing old ones or saving.
-        if started { try global.replace(with: candidate.globalBindings) }
+        if started {
+            let desired = globalBindings(for: candidate)
+            // A saved edit must preserve working chords that the recorder temporarily released.
+            var checks = desired.filter { suspendedGlobalBindings.contains($0.value) }
+            for action in ShortcutAction.allCases where action.scope == .global {
+                if let binding = candidate.binding(for: action), binding != configuration.binding(for: action) {
+                    checks[action] = binding
+                }
+            }
+            // Check changed chords before saving, even if their context is inactive.
+            try global.replace(with: desired, checking: checks)
+        }
         configuration = candidate
         settings.keymap = candidate
         isRecordingShortcut = false
+        suspendedGlobalBindings.removeAll()
+        if started {
+            // Previously unavailable, unchanged chords cannot block an edit.
+            do { try reconcileGlobalBindings() }
+            catch { reportRegistrationError(error) }
+        }
         onChange?()
     }
     func beginRecording() {
         guard !isRecordingShortcut else { return }
-        global.removeAll()
+        suspendedGlobalBindings = Set(globalBindings(for: configuration).keys.compactMap(registeredGlobalBinding(for:)))
         isRecordingShortcut = true
+        global.removeAll()
+        onGlobalRegistrationChange?()
     }
     func endRecording() throws {
         guard isRecordingShortcut else { return }
         isRecordingShortcut = false
+        suspendedGlobalBindings.removeAll()
         if started {
-            do { try global.replace(with: configuration.globalBindings) }
-            catch { onError?(error); throw error }
+            do { try reconcileGlobalBindings() }
+            catch { reportRegistrationError(error); throw error }
         }
     }
     func action(for event: NSEvent, in scope: ShortcutScope) -> ShortcutAction? {
@@ -382,6 +501,8 @@ final class KeymapController {
     func shutdown() {
         global.shutdown()
         started = false
+        reportedRegistrationError = nil
         isRecordingShortcut = false
+        suspendedGlobalBindings.removeAll()
     }
 }

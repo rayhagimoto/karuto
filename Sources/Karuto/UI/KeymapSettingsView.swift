@@ -15,7 +15,7 @@ final class KeymapSettingsView: NSView {
     private var bindingLabels: [ShortcutAction: NSTextField] = [:]
     private var clearButtons: [ShortcutAction: ClosureButton] = [:]
     private var shortcutRows: [ShortcutAction: NSView] = [:]
-    private var groupHeaders: [ShortcutScope: NSView] = [:]
+    private var groupHeaders: [String: NSView] = [:]
     private var recordingAction: ShortcutAction?
     private var eventMonitor: Any?
 
@@ -42,7 +42,12 @@ final class KeymapSettingsView: NSView {
         shortcutGuide.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
         shortcutGuide.translatesAutoresizingMaskIntoConstraints = false
         addSubview(shortcutGuide)
-        searchField.placeholderString = "Search shortcuts"
+        let precedence = NSTextField(wrappingLabelWithString: "When a shortcut is shared in the overlay, focused editing takes priority, followed by selection, capture mode, and general overlay actions. During capture, Stop Capture takes priority over background shortcuts.")
+        precedence.font = .systemFont(ofSize: 12)
+        precedence.textColor = .secondaryLabelColor
+        precedence.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(precedence)
+        searchField.placeholderString = "Search shortcuts or contexts"
         searchField.setAccessibilityLabel("Search keyboard shortcuts")
         searchField.sendsSearchStringImmediately = true
         searchField.target = self
@@ -71,19 +76,16 @@ final class KeymapSettingsView: NSView {
             rows.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -14),
             rows.bottomAnchor.constraint(equalTo: document.bottomAnchor)
         ])
-        var previousGroup: String?
-        for action in ShortcutAction.allCases {
-            if action.group != previousGroup {
-                let group = NSTextField(labelWithString: action.group)
-                group.font = .systemFont(ofSize: 12, weight: .semibold)
-                group.textColor = .secondaryLabelColor
-                let header = NSStackView(views: [group])
-                header.edgeInsets = NSEdgeInsets(top: previousGroup == nil ? 4 : 28, left: 16, bottom: 12, right: 16)
-                rows.addArrangedSubview(header)
-                groupHeaders[action.scope] = header
-                previousGroup = action.group
-            }
-            addRow(for: action)
+        let actionsByGroup = Dictionary(grouping: ShortcutAction.allCases, by: \.group)
+        for action in ShortcutAction.allCases where groupHeaders[action.group] == nil {
+            let group = NSTextField(labelWithString: action.group)
+            group.font = .systemFont(ofSize: 12, weight: .semibold)
+            group.textColor = .secondaryLabelColor
+            let header = NSStackView(views: [group])
+            header.edgeInsets = NSEdgeInsets(top: groupHeaders.isEmpty ? 4 : 28, left: 16, bottom: 12, right: 16)
+            rows.addArrangedSubview(header)
+            groupHeaders[action.group] = header
+            for member in actionsByGroup[action.group, default: []] { addRow(for: member) }
         }
         emptyResults.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         emptyResults.addArrangedSubview(captureLabel("No matching shortcuts", size: 13))
@@ -106,7 +108,10 @@ final class KeymapSettingsView: NSView {
             shortcutGuide.topAnchor.constraint(equalTo: topAnchor),
             shortcutGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
             shortcutGuide.trailingAnchor.constraint(equalTo: trailingAnchor),
-            searchField.topAnchor.constraint(equalTo: shortcutGuide.bottomAnchor, constant: 12),
+            precedence.topAnchor.constraint(equalTo: shortcutGuide.bottomAnchor, constant: 12),
+            precedence.leadingAnchor.constraint(equalTo: leadingAnchor),
+            precedence.trailingAnchor.constraint(equalTo: trailingAnchor),
+            searchField.topAnchor.constraint(equalTo: precedence.bottomAnchor, constant: 8),
             searchField.leadingAnchor.constraint(equalTo: leadingAnchor),
             searchField.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
@@ -191,7 +196,7 @@ final class KeymapSettingsView: NSView {
     private func filterShortcuts() {
         let query = Self.searchTerms(searchField.stringValue)
         let searchesBinding = query.first.map { ["command", "option", "control", "shift"].contains($0) } ?? false
-        var visibleGroups: Set<ShortcutScope> = []
+        var visibleGroups: Set<String> = []
         for action in ShortcutAction.allCases {
             let binding = keymap.configuration.binding(for: action)?.displayString ?? "Unassigned"
             let keys = Self.searchTerms(binding)
@@ -200,9 +205,9 @@ final class KeymapSettingsView: NSView {
                 fields.contains { field in term.isSubsequence(of: field) }
             }
             shortcutRows[action]?.isHidden = !matches
-            if matches { visibleGroups.insert(action.scope) }
+            if matches { visibleGroups.insert(action.group) }
         }
-        for (scope, header) in groupHeaders { header.isHidden = !visibleGroups.contains(scope) }
+        for (group, header) in groupHeaders { header.isHidden = !visibleGroups.contains(group) }
         emptyResults.isHidden = !visibleGroups.isEmpty
     }
 

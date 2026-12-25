@@ -30,30 +30,42 @@ final class GlobalShortcut {
     isolated deinit { shutdown() }
 
     /// Registration is keyed by chord, so moving an existing chord to another
-    /// action does not briefly release it. Failed additions roll back only additions.
-    func replace(with bindings: [ShortcutAction: ShortcutBinding]) throws {
+    /// action does not briefly release it. Edits roll back failed additions;
+    /// context changes instead keep every usable chord and drop obsolete ones.
+    /// Edits can check only changed chords, including probes for inactive contexts.
+    func replace(with bindings: [ShortcutAction: ShortcutBinding], atomically: Bool = true,
+                 checking changes: [ShortcutAction: ShortcutBinding]? = nil) throws {
         var owners: [ShortcutBinding: ShortcutAction] = [:]
         for action in ShortcutAction.allCases {
             guard let binding = bindings[action] else { continue }
             if let prior = owners[binding] { throw KeymapError.conflict(prior, action) }
             owners[binding] = action
         }
+        let toRegister = changes ?? bindings
         var additions: [ShortcutBinding: UInt32] = [:]
+        var failure: KeymapError?
         for action in ShortcutAction.allCases {
-            guard let binding = bindings[action], registrations[binding] == nil else { continue }
+            guard let binding = toRegister[action], registrations[binding] == nil, additions[binding] == nil else { continue }
             let id = nextID
             nextID &+= 1
             if nextID == 0 { nextID = 1 }
             guard backend.register(binding, id: id) else {
-                for id in additions.values { backend.unregister(id: id) }
-                throw KeymapError.unavailable(action)
+                if atomically {
+                    for id in additions.values { backend.unregister(id: id) }
+                    throw KeymapError.unavailable(action)
+                }
+                failure = failure ?? .unavailable(action)
+                continue
             }
             additions[binding] = id
         }
-        let desired = Set(bindings.values)
-        for (binding, id) in registrations where !desired.contains(binding) { backend.unregister(id: id) }
-        registrations = registrations.filter { desired.contains($0.key) }.merging(additions) { existing, _ in existing }
-        actions = Dictionary(uniqueKeysWithValues: bindings.map { (registrations[$0.value]!, $0.key) })
+        for (binding, id) in registrations where owners[binding] == nil { backend.unregister(id: id) }
+        for (binding, id) in additions where owners[binding] == nil { backend.unregister(id: id) }
+        registrations = registrations.merging(additions) { existing, _ in existing }.filter { owners[$0.key] != nil }
+        actions = Dictionary(uniqueKeysWithValues: bindings.compactMap { action, binding in
+            registrations[binding].map { ($0, action) }
+        })
+        if let failure { throw failure }
     }
     func removeAll() {
         for id in registrations.values { backend.unregister(id: id) }

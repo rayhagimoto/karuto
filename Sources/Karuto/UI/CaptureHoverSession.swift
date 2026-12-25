@@ -7,9 +7,10 @@ import Darwin
 final class CaptureHoverSession {
     enum Input {
         case moved, pressed(clickCount: Int), dragged, released, scrolled(CGFloat)
-        case shortcut(ShortcutAction)
+        case shortcut(ShortcutBinding)
     }
 
+    var claimsShortcut: ((ShortcutBinding) -> Bool)?
     var onInput: ((Input, CGPoint) -> Void)?
     var onInterruption: (() -> Void)?
     private(set) var point: CGPoint?
@@ -17,7 +18,6 @@ final class CaptureHoverSession {
     private var displays: [CGRect] = []
     private var bounds = CGRect.zero
     private var frontProcess: pid_t?
-    private var bindings: KeymapConfiguration?
     private var pressedKeys: Set<Int64> = []
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -49,8 +49,7 @@ final class CaptureHoverSession {
 
     var isActive: Bool { tap != nil }
 
-    func start(at anchor: CGPoint, displays: [CGRect], frontApp: NSRunningApplication?,
-               bindings: KeymapConfiguration) -> Bool {
+    func start(at anchor: CGPoint, displays: [CGRect], frontApp: NSRunningApplication?) -> Bool {
         guard !isActive, let frontApp, frontApp.isActive, frontApp.processIdentifier != getpid(),
               CGPreflightListenEventAccess() || AXIsProcessTrusted() else { return false }
         let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
@@ -76,7 +75,6 @@ final class CaptureHoverSession {
         started = true
         self.tap = tap
         self.source = source
-        self.bindings = bindings
         self.displays = displays
         bounds = displays.reduce(.null) { $0.union($1) }
         point = anchor
@@ -217,11 +215,9 @@ final class CaptureHoverSession {
         case .keyDown, .keyUp:
             if type == .keyUp { return pressedKeys.remove(data.keyCode) != nil }
             if data.isRepeat { return pressedKeys.contains(data.keyCode) }
-            guard let binding = data.binding,
-                  let action = bindings?.action(for: binding, in: .overlay)
-                    ?? bindings?.action(for: binding, in: .application) else { return false }
+            guard let binding = data.binding, claimsShortcut?(binding) == true else { return false }
             pressedKeys.insert(data.keyCode)
-            input = .shortcut(action)
+            input = .shortcut(binding)
         default:
             // Selection never forwards mouse buttons or secondary drags to the source.
             return true
